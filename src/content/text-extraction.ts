@@ -1,5 +1,6 @@
 import {
   SOURCE_UI_SELECTOR,
+  isEditor,
   VISUALLY_HIDDEN_CLASS_SELECTOR,
   isVisuallyHiddenStyle,
 } from "./content-policy";
@@ -54,14 +55,28 @@ export function isSourceHidden(element: Element, cache = new WeakMap<Element, bo
 }
 
 function excludedText(element: Element, hiddenCache?: WeakMap<Element, boolean>): boolean {
-  if (isSourceHidden(element, hiddenCache)) return true;
+  if (isEditor(element) || isSourceHidden(element, hiddenCache)) return true;
   for (let current: Element | null = element; current; current = current.parentElement) {
     if (current.matches(NON_SOURCE_TEXT_SELECTOR) || isMagazineArticleHeader(current)) return true;
   }
   return false;
 }
 
-function visibleText(element: Element): string {
+export function translationEnabled(element: Element): boolean {
+  const state = (element as HTMLElement).translate;
+  if (typeof state === "boolean") return state;
+  const setting = element.closest("[translate='no' i], [translate='yes' i], [translate='']");
+  return setting?.getAttribute("translate")?.toLowerCase() !== "no";
+}
+
+// Keep protected literals out of the model input. Restore only validated tokens.
+export function translationInput(element: HTMLElement): { text: string; literals: string[] } {
+  const literals: string[] = [];
+  const text = visibleText(element, literals).trim();
+  return {text, literals};
+}
+
+function visibleText(element: Element, literals?: string[]): string {
   const hiddenCache = new WeakMap<Element, boolean>();
   if (excludedText(element, hiddenCache)) return "";
   const stack: Node[] = [...element.childNodes].reverse();
@@ -69,10 +84,17 @@ function visibleText(element: Element): string {
   while (stack.length > 0) {
     const node = stack.pop()!;
     if (node.nodeType === 3) {
-      parts.push(node.textContent ?? "");
+      const value = node.textContent ?? "";
+      if (literals && value.trim() && node.parentElement && !translationEnabled(node.parentElement)) {
+        const key = literals.push(value.trim());
+        parts.push(value.replace(value.trim(), () => "[[PL_KEEP_" + key + "]]"));
+      } else {
+        parts.push(value);
+      }
       continue;
     }
     if (node.nodeType !== 1 || excludedText(node as Element, hiddenCache)) continue;
+    if (node.nodeName === "BR") parts.push("\n");
     for (let index = node.childNodes.length - 1; index >= 0; index -= 1) {
       stack.push(node.childNodes[index]);
     }

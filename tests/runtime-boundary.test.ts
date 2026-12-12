@@ -1,7 +1,28 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {defaultSettings} from "../src/shared/schema";
-import {readingSettings, runtimeRequestError, translationConfigurationKey, assertTranslationConfiguration} from "../src/shared/runtime-policy";
+import {readingSettings, runtimeRequestError, translationConfigurationKey, assertTranslationConfiguration, validStreamRequest} from "../src/shared/runtime-policy";
+
+test("stream batches require bounded text and one unique ID per paragraph", () => {
+  const batch = {type: "stream/translate-section", paragraphTexts: ["a", "b"], paragraphIds: ["p1", "p2"]};
+  assert.ok(validStreamRequest(batch));
+  for (const paragraphIds of [["p1"], ["p1", "p1"], ["p1", ""]]) {
+    assert.equal(validStreamRequest({...batch, paragraphIds}), false);
+  }
+  assert.equal(validStreamRequest({...batch, paragraphTexts: ["a", 2]}), false);
+  assert.equal(validStreamRequest({...batch, paragraphTexts: ["x".repeat(4 * 1024 * 1024), "b"]}), false);
+  assert.equal(validStreamRequest({...batch, paragraphTexts: Array(9).fill("x"),
+    paragraphIds: Array.from({length: 9}, (_, i) => String(i))}), false);
+});
+
+test("cache messages cannot address the index or use unbounded batches", () => {
+  const sender = {id: "paperlens", tab: {id: 1}};
+  const hash = "ab".repeat(32);
+  assert.equal(runtimeRequestError({type: "cache/get", hash}, sender, "paperlens"), null);
+  assert.ok(runtimeRequestError({type: "cache/get", hash: "index"}, sender, "paperlens"));
+  const entry = {hash, timestamp: 0, size: 0, paragraphs: Array(9).fill({translation: "ok", alignment: []})};
+  assert.ok(runtimeRequestError({type: "cache/put", entry}, sender, "paperlens"));
+});
 
 test("content settings omit every API key while keeping reading preferences and saved settings intact", () => {
   const saved = defaultSettings();

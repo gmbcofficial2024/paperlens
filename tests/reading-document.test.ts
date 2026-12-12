@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { parseHTML } from "linkedom";
 import { collectReadingDocument } from "../src/content/reading-document";
-import { extractParagraphText } from "../src/content/text-extraction";
+import { extractParagraphText, translationInput } from "../src/content/text-extraction";
+import { selectTranslatableSections } from "../src/content/translation-targets";
 import { READING_FIXTURES } from "./fixtures/reading/cases";
 import { NATURE_MAGAZINE_HEADER } from "./fixtures/reading/nature-magazine-header";
 
@@ -18,6 +19,83 @@ function withDom(html: string, hostname: string, run: () => void): void {
     }
   }
 }
+
+test("a trailing Subjects heading cannot remove a headingless body or its short dialogue", () => {
+  withDom(`<article><div class="column">
+    <div class="article-body">
+      <p id="a">The audience turned to look at the stage.</p>
+      <p id="b">“Yes!”</p>
+      <p id="c">A sudden silence filled the room.</p>
+    </div>
+    <h2>Subjects</h2><p>More stories from this category.</p>
+    <h3>Topic groups</h3><p>Additional topics in this category.</p>
+    <h2>Discussion</h2><p id="d">The final passage continues here.</p>
+  </div></article>`, "news.example", () => {
+    const reading = collectReadingDocument();
+    for (const sections of [reading.sections, selectTranslatableSections(reading)]) {
+      assert.deepEqual(sections.flatMap(s => s.paragraphs.map(p => p.id)), ["a", "b", "c", "d"]);
+    }
+  });
+});
+
+test("an editor, an inline protected name and a line break have distinct extraction rules", () => {
+  withDom(`<article><h1>Space news</h1>
+    <div contenteditable="plaintext-only"><p>Unsaved research notes.</p></div>
+    <p id="visible">Read <span translate="no">Webb</span><br>Results follow.<span role="textbox">Draft</span></p>
+    <div translate="no"><p id="protected">Do not translate this paragraph.</p>
+      <p id="allowed" translate="yes">This passage may be translated.</p></div>
+  </article>`, "science.nasa.gov", () => {
+    const reading = collectReadingDocument();
+    assert.equal(reading.kind, "article");
+    assert.deepEqual(reading.sections.flatMap(s => s.paragraphs.map(p => p.id)), ["visible", "protected", "allowed"]);
+    assert.deepEqual(selectTranslatableSections(reading).flatMap(s => s.paragraphs.map(p => p.id)), ["visible", "allowed"]);
+    const paragraph = document.getElementById("visible")!;
+    assert.equal(extractParagraphText(paragraph), "Read Webb\nResults follow.");
+    assert.deepEqual(translationInput(paragraph), {text: "Read [[PL_KEEP_1]]\nResults follow.", literals: ["Webb"]});
+  });
+});
+
+test("linked prose remains in a news article while tag panels and resource lists are skipped", () => {
+  withDom(`<article><h1>Measurement update</h1>
+    <div class="entry-content"><p id="news">The team <a href="#">measured the signal</a> twice.</p>
+      <p id="body">Video: <a href="#">Observe how the team worked.</a></p></div>
+    <section><p class="wp-block-paragraph">Read more: <a href="#">Additional coverage</a></p></section>
+    <div class="nasa-gb-align-full"><section><div>Last updated on Monday</div>
+      <ul class="article-tags"><li>Space science</li></ul><div class="cnd-extra-right-wysiwyg">Media</div></section></div>
+    <div class="hds-topic-cards"><p>Other news from this website.</p></div>
+    <devsite-thumb-rating>Was this helpful?</devsite-thumb-rating>
+    <p>doi: https://doi.org/10.1234/abc</p>
+  </article>`, "science.nasa.gov", () => {
+    const reading = collectReadingDocument();
+    assert.deepEqual(reading.sections.flatMap(s => s.paragraphs.map(p => p.id)), ["news", "body"]);
+  });
+});
+
+test("aggregate candidates never bring back a peer review panel or a publisher notice", () => {
+  withDom(`<article><p id="body">The team analysed the complete experimental results.</p>
+    <section><div class="paragraph-element"><h2>Peer review</h2>
+      <div><h3>Peer review information</h3><p>The editors thank the anonymous reviewers for their help.</p></div></div></section>
+    <section><h2>Additional information</h2>
+      <p>Publisher’s note Springer Nature remains neutral with regard to jurisdictional claims.</p></section>
+    <section><div><h2>Supplementary information</h2><div class="c-article-supplementary__description">
+      <p id="supplement">Figure five compares independent measurements.</p></div></div></section>
+  </article>`, "www.nature.com", () => {
+    const reading = collectReadingDocument();
+    assert.deepEqual(reading.sections.flatMap(s => s.paragraphs.map(p => p.id)), ["body", "supplement"]);
+  });
+});
+
+test("a supplementary caption survives the ancillary heading alongside its DOI", () => {
+  withDom(`<article><p id="main">Repeated readings yielded the same result.</p>
+    <h2>Supporting information</h2><div class="supplementary-material">
+      <p class="preSiDOI" id="caption">The diagram shows the first three observations.</p>
+      <p class="siDoi"><a href="#">https://doi.org/10.1234/abc</a></p></div>
+  </article>`, "journals.plos.org", () => {
+    const reading = collectReadingDocument();
+    assert.deepEqual(selectTranslatableSections(reading).flatMap(s => s.paragraphs.map(p => p.id)), ["main", "caption"]);
+    assert.equal(reading.scope.captionCount, 1);
+  });
+});
 
 test("reading document keeps a short standfirst, conclusion, list item and quotation in article order", () => {
   withDom(`<header><p id="site">Subscribe to our daily news</p></header>

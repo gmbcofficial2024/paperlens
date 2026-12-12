@@ -45,16 +45,18 @@ test("package exposes only the reduced build and provider canary surface", async
     watch: "node build.mjs --watch",
     typecheck: "tsc --noEmit",
     test: "node scripts/run-tests.mjs",
+    "test:browser": "node --test tests/browser/extension.test.mjs",
     "test:providers:live": "node scripts/provider-canary.mjs",
     "package:share": "node scripts/package-share.mjs",
   });
   assert.deepEqual(packageJson.dependencies, {
-    zod: "^3.23.0",
+    zod: "^4.6.7",
   });
   assert.deepEqual(packageJson.devDependencies, {
     "@types/chrome": "^0.0.287",
     esbuild: "^0.28.2",
-    linkedom: "^0.18.12",
+    linkedom: "^0.18.15",
+    playwright: "1.66.0",
     typescript: "^5.7.0",
   });
 });

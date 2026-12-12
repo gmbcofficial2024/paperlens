@@ -25,13 +25,36 @@ export async function assertTranslationConfiguration(settings: ExtensionSettings
 
 const paragraph = z.object({translation: z.string(), alignment: z.array(z.object({original: z.string(), translated: z.string()}))});
 const sourceText = z.string().min(1).max(64 * 1024 * 1024);
+const cacheHash = z.string().regex(/^[a-f0-9]{64}$/);
+const streamLimit = 4 * 1024 * 1024;
+const streamText = z.string().min(1).max(streamLimit);
+const streamId = z.string().min(1).max(256);
+const streamSchema = z.discriminatedUnion("type", [
+  z.object({type: z.literal("stream/translate"), text: streamText, paragraphId: streamId}),
+  z.object({
+    type: z.literal("stream/translate-section"),
+    paragraphTexts: z.array(streamText).min(1).max(8),
+    paragraphIds: z.array(streamId).min(1).max(8),
+    configurationKey: z.string().max(256).optional(),
+  }),
+]);
+
+export function validStreamRequest(message: unknown): boolean {
+  const result = streamSchema.safeParse(message);
+  if (!result.success) return false;
+  if (result.data.type === "stream/translate") return true;
+  const {paragraphIds, paragraphTexts} = result.data;
+  return paragraphIds.length === paragraphTexts.length && new Set(paragraphIds).size === paragraphIds.length &&
+    paragraphTexts.reduce((sum, text) => sum + text.length, 0) <= streamLimit;
+}
+
 const requestSchema = z.discriminatedUnion("type", [
   z.object({type: z.literal("settings/get")}),
   z.object({type: z.literal("settings/update"), settings: settingsSchema}),
   z.object({type: z.literal("translate/paragraph"), text: sourceText, paragraphId: z.string().max(256)}),
   z.object({type: z.literal("summary/generate"), title: z.string().max(10000).optional(), articleText: sourceText, kind: z.enum(["paper", "article"]).optional(), sourceScope: z.enum(["loaded-page", "abstract-only"]).optional()}),
-  z.object({type: z.literal("cache/get"), hash: z.string().min(1).max(256)}),
-  z.object({type: z.literal("cache/put"), entry: z.object({hash: z.string().min(1).max(256), paragraphs: z.array(paragraph).max(10000), timestamp: z.number().finite(), size: z.number().finite().nonnegative()})}),
+  z.object({type: z.literal("cache/get"), hash: cacheHash}),
+  z.object({type: z.literal("cache/put"), entry: z.object({hash: cacheHash, paragraphs: z.array(paragraph).min(1).max(8), timestamp: z.number().finite(), size: z.number().finite().nonnegative()})}),
   z.object({type: z.literal("cache/clear")}),
   z.object({type: z.literal("tabs/toggle-translate")}),
   z.object({type: z.literal("tabs/stop-translate")}),

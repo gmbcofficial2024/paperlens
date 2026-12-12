@@ -135,7 +135,7 @@ function loadWorker(stored: ReturnType<typeof legacySettings>) {
       return new Promise((resolve, reject) => {
         const timeout = setTimeout(() => reject(new Error("Worker did not respond.")), 2_000);
         const messageSender = typeof sender === "boolean"
-          ? { id: chrome.runtime.id, url: sender ? "https://article.example.test/reading" : `chrome-extension://${chrome.runtime.id}/popup.html`, ...(sender ? { tab: { id: 1 } } : {}) }
+          ? { id: chrome.runtime.id, url: sender ? "https://article.example.test/reading" : `chrome-extension://${chrome.runtime.id}/options.html`, ...(sender ? { tab: { id: 1 } } : {}) }
           : { id: chrome.runtime.id, ...sender };
         onMessage.emit(message, messageSender, (response: unknown) => {
           clearTimeout(timeout);
@@ -164,6 +164,18 @@ function loadWorker(stored: ReturnType<typeof legacySettings>) {
     dispose() { for (const interval of intervals) clearInterval(interval); },
   };
 }
+
+test("toolbar receives only the configured flag while options retains credentials", async () => {
+  const worker = loadWorker(legacySettings("gemini"));
+  try {
+    const result = await worker.message({ type: "settings/get" }, { url: "chrome-extension://distribution-worker-test/popup.html" });
+    assert.equal(result.hasKey, true);
+    assert.doesNotMatch(JSON.stringify(result), /synthetic-.*-key/);
+    const invalid = await worker.stream({type: "stream/translate-section", paragraphTexts: ["A", "B"], paragraphIds: ["x", "x"]});
+    assert.equal(invalid.at(-1).type, "stream-error");
+    assert.equal(worker.requests.length, 0);
+  } finally { worker.dispose(); }
+});
 
 function assertGeminiRequest(request: CapturedRequest, key: string, stream = false): void {
   assert.equal(request.url, `${GEMINI_URL}:${stream ? "streamGenerateContent?alt=sse" : "generateContent"}`);

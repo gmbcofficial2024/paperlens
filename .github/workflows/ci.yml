@@ -38,3 +38,7 @@ jobs:
         run: npm test
       - name: Build public release assets
         run: npm run package:share
+      - name: Install Chromium for packaged extension tests
+        run: npx playwright install chromium --no-shell
+      - name: Test packaged extension in Chromium
+        run: npm run test:browser

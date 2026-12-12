@@ -32,6 +32,8 @@ export interface TabReadingStatus {
   active: boolean;
   visible: boolean;
   inProgress: boolean;
+  stopped?: boolean;
+  failed?: number;
   done: number;
   total: number;
   hasSummary: boolean;

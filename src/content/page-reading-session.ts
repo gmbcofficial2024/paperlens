@@ -18,6 +18,7 @@ import {
   setSummaryBlockSourceChanged,
   setSummaryBlockCancelled,
 } from "./summary-block";
+import { isEditor, EDITOR_SELECTOR } from "./content-policy";
 import { extractParagraphText } from "./text-extraction";
 import {
   createPageTranslationSession,
@@ -53,9 +54,10 @@ interface SummaryRun {
 }
 
 function getPaperTitle(): string | undefined {
+  const heading = document.querySelector("h1");
   return (
     document.querySelector("meta[name='citation_title']")?.getAttribute("content")?.trim() ||
-    document.querySelector("h1")?.textContent?.trim() ||
+    (heading && !isEditor(heading) && !heading.querySelector(EDITOR_SELECTOR) ? heading.textContent?.trim() : "") ||
     document.title.trim() ||
     undefined
   );
@@ -136,12 +138,14 @@ export function createPageReadingSession(
 
   const ensureObserver = (): void => {
     if (stopObserving) return;
-    observedText = collectSummarySource().text;
+    observedText = "";
     stopObserving = observeReadingChanges(() => {
-      const source = collectSummarySource();
-      if (source.text !== observedText) {
-        observedText = source.text;
-        if (completedSourceText !== null && source.text !== completedSourceText) markSummaryChanged();
+      if (completedSourceText !== null && summaryBlock?.isConnected) {
+        const source = collectSummarySource();
+        if (source.text !== observedText) {
+          observedText = source.text;
+          if (source.text !== completedSourceText) markSummaryChanged();
+        }
       }
       // Equal text can belong to replacement DOM nodes. Translation reconciles
       // node ownership independently; it skips unchanged surviving anchors.
@@ -252,6 +256,9 @@ export function createPageReadingSession(
         const capturedKind = kindOverride ?? captured.kind;
         observedText = captured.text;
         setSummaryBlockScope(run.block, captured.scope);
+        if (captured.scope.reasons.includes("body-not-captured")) {
+          throw new Error("본문을 확인하지 못했습니다. 페이지의 본문이 표시되면 다시 시도하세요.");
+        }
         const response = await requestSummaryOnce({
           title: getPaperTitle(),
           articleText: captured.text,

@@ -17,10 +17,10 @@ alongside the separate third-party licenses below.
 
 The upstream license notice is distributed at `licenses/Readability-LICENSE.md`. The complete Apache License 2.0 text is distributed at `licenses/APACHE-2.0.txt`.
 
-## Zod 3.25.76
+## Zod 4.6.7
 
 - Project: Zod
-- Version: 3.25.76, resolved in `package-lock.json`
+- Version: 4.6.7, resolved in `package-lock.json`
 - License: MIT
 - Copyright: Copyright (c) 2025 Colin McDonnell
 

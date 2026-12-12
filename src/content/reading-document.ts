@@ -7,6 +7,7 @@ import {
   SOURCE_UI_SELECTOR as UI_SELECTOR,
   buildDocumentOrder,
   groupAnchorsByHeading,
+  isEditor,
   isChromeAside,
   isFigureChromeElement,
   isNonDataWrapperTable,
@@ -20,7 +21,7 @@ import {
   isProfileExcludedForReading,
   type JournalProfile,
 } from "./journal-profiles";
-import { isMagazineArticleHeader, isSourceHidden } from "./text-extraction";
+import { extractParagraphText, isMagazineArticleHeader, isSourceHidden } from "./text-extraction";
 
 export interface ReadingScope {
   paragraphCount: number;
@@ -60,6 +61,21 @@ const NON_TEXT_SELECTOR = "script, style, template, noscript, svg, canvas";
 const MAX_WALK_NODES = 100_000;
 const FRONTIERS_CONTENT_SELECTOR = ".ArticleDetailsV4__main__content";
 
+function isStandaloneMetadata(element: Element): boolean {
+  if (element.tagName !== "P") return false;
+  const text = element.textContent?.trim() ?? "";
+  if (/^(?:doi:\s*)?(?:https?:\/\/(?:dx\.)?doi\.org\/)?10\.\d{4,9}\/\S+$/i.test(text)) return true;
+  if (/^publisher['’]s note\s*:?\s*springer nature remains neutral\b/i.test(text)) return true;
+  // Linked resource lists adjacent to a WordPress article can share its
+  // paragraph class. Keep the prose and captions within the article body.
+  if (!element.matches("article > section > p.wp-block-paragraph") || element.closest(".entry-content") ||
+      !/^(?:read more|explore more|video|more [\w -]+):\s/i.test(text) ||
+      !element.closest("article")?.querySelector(".entry-content")) return false;
+  const label = text.slice(text.indexOf(":") + 1).trim();
+  const links = [...element.querySelectorAll("a")];
+  return links.length > 0 && links.reduce((sum, a) => sum + (a.textContent?.trim().length ?? 0), 0) >= label.length * 0.7;
+}
+
 function meaningful(text: string): boolean {
   const normalized = text.replace(/\s+/g, " ").trim();
   return normalized.length >= 2 && /[\p{L}\p{N}]/u.test(normalized) && !CONTROL_TEXT.test(normalized);
@@ -77,8 +93,12 @@ function sourceFilter(profile: JournalProfile, ownership?: ArticleOwnership): So
   const uiCache = new WeakMap<Element, boolean>();
   const ancillaryCache = new WeakMap<Element, boolean>();
   const excludedCache = new WeakMap<Element, boolean>();
-  const directHeadings = new WeakMap<Element, Element | null>();
-  const precedingHeadings = new WeakMap<Element, Element | null>();
+  const flatSections = new WeakSet<Element>();
+  const classifiedParents = new WeakSet<Element>();
+  const metadataPanels = [...document.querySelectorAll(".nasa-gb-align-full section .article-tags")]
+    .map(tags => tags.closest("section"))
+    .filter(panel => panel?.querySelector(".cnd-extra-right-wysiwyg, .cnd-extra-left-wysiwyg") &&
+      !panel.querySelector(".entry-content, [itemprop='articleBody']"));
 
   const articleLandmark = (element: Element): boolean => {
     if (ownership && !isOwned(element, ownership)) return false;
@@ -104,41 +124,33 @@ function sourceFilter(profile: JournalProfile, ownership?: ArticleOwnership): So
     return [...element.querySelectorAll("h1")].some((heading) => !title || normalizeTitle(heading.textContent ?? "") === title);
   };
 
-  const precedingHeading = (element: Element): Element | null => {
-    const skipped = [element];
-    let heading: Element | null = null;
-    for (let sibling = element.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
-      if (sibling.matches(HEADING_SELECTOR)) {
-        heading = sibling;
-        break;
+  // A heading starts a section at its position, never before it. A deeper
+  // subheading cannot end References, but a new peer (e.g. Appendix) can.
+  const inFlatSection = (element: Element): boolean => {
+    const parent = element.parentElement;
+    if (!parent) return false;
+    if (!classifiedParents.has(parent)) {
+      classifiedParents.add(parent);
+      let excludedRank = 0;
+      for (const child of parent.children) {
+        if (child.matches(HEADING_SELECTOR) && !child.closest(UI_SELECTOR) && !isSourceHidden(child, hiddenCache)) {
+          const rank = Number(child.getAttribute("aria-level") || child.tagName.slice(1)) || 2;
+          if (excludedRank && rank <= excludedRank) excludedRank = 0;
+          if (!excludedRank && ANCILLARY_HEADING_RE.test(child.textContent?.trim() ?? "")) excludedRank = rank;
+        }
+        if (excludedRank) flatSections.add(child);
       }
-      if (precedingHeadings.has(sibling)) {
-        heading = precedingHeadings.get(sibling)!;
-        break;
-      }
-      skipped.push(sibling);
     }
-    skipped.forEach((current) => precedingHeadings.set(current, heading));
-    return heading;
+    return flatSections.has(element);
   };
 
   const classifyAncillary = (element: Element): boolean => {
     if (element.closest(ANCILLARY_SELECTOR)) return true;
+    // Keep loaded descriptions next to supplementary download links.
+    if (element.closest(".supplementary-material > .preSiDOI, .c-article-supplementary__description")) return false;
     for (let current: Element | null = element; current; current = current.parentElement) {
-      if (current.matches(HEADING_SELECTOR)) return ANCILLARY_HEADING_RE.test(current.textContent?.trim() ?? "");
-      if (current.matches("section, div, aside")) {
-        if (!directHeadings.has(current)) {
-          directHeadings.set(
-            current,
-            current.querySelector(":scope > h1, :scope > h2, :scope > h3, :scope > h4, :scope > h5, :scope > h6"),
-          );
-        }
-        const heading = directHeadings.get(current);
-        if (heading) return ANCILLARY_HEADING_RE.test(heading.textContent?.trim() ?? "");
-      }
-      // A later appendix heading ends a flat references/metadata section.
-      const heading = precedingHeading(current);
-      if (heading) return ANCILLARY_HEADING_RE.test(heading.textContent?.trim() ?? "");
+      if (inFlatSection(current)) return true;
+      if (current.matches("article, main, [role='main']")) break;
     }
     return false;
   };
@@ -148,7 +160,8 @@ function sourceFilter(profile: JournalProfile, ownership?: ArticleOwnership): So
     ui: (element) => {
       if (!uiCache.has(element)) {
         let excluded =
-          Boolean(element.closest(UI_SELECTOR)) ||
+          isEditor(element) || Boolean(element.closest(UI_SELECTOR)) || isStandaloneMetadata(element) ||
+          metadataPanels.some(panel => panel?.contains(element)) ||
           isChromeAside(element) ||
           isFigureChromeElement(element) ||
           isStandaloneMathElement(element);
@@ -451,7 +464,7 @@ function collectOwnedHeadings(
   const headings: HeadingAnchor[] = [];
   for (const element of document.querySelectorAll<HTMLElement>(HEADING_SELECTOR)) {
     const order = ownership.order.get(element);
-    const text = element.textContent?.trim() ?? "";
+    const text = extractParagraphText(element);
     if (order === undefined || !isOwned(element, ownership) || excluded(element) || !meaningful(text)) {
       continue;
     }
@@ -540,6 +553,10 @@ export function collectReadingDocument(options: ReadingDocumentOptions = {}): Re
 
   const eligible = [...candidates].filter((element) => {
     if (element.tagName === "TABLE" && isNonDataWrapperTable(element)) return false;
+    // Readability can suggest a whole container when all its individual
+    // paragraphs were excluded. Do not let it reintroduce a blocked section.
+    if (element.matches("div, section, article, main, blockquote, li") &&
+        [...element.querySelectorAll(HEADING_SELECTOR)].some(ancillary)) return false;
     return isOwned(element, ownership) && !excluded(element) && meaningful(element.textContent ?? "");
   });
   const eligibleSet = new Set<Element>(eligible);
@@ -559,6 +576,25 @@ export function collectReadingDocument(options: ReadingDocumentOptions = {}): Re
   });
 
   const complete = reconcileText(ownership, selected, reasons, filter);
+  // Check explicit bodies independently of the section filters. Never send
+  // only cards, navigation or captions when the article itself was dropped.
+  const bodyCandidates = document.querySelectorAll(
+    ".c-article-body, [itemprop='articleBody'], .article-body, .article__body, .entry-content, .devsite-article-body, .ArticleContent",
+  );
+  const accepted = new Set<Element>(complete);
+  for (const body of bodyCandidates) {
+    if (!isOwned(body, ownership) || hidden(body) || filter.ui(body) || body.closest(GATE_SELECTOR)) continue;
+    const prose = [...body.querySelectorAll("p")].filter(p =>
+      isOwned(p, ownership) && !hidden(p) && !filter.ui(p) &&
+      !p.closest(ANCILLARY_SELECTOR + ", " + GATE_SELECTOR + ", table, figcaption, aside") &&
+      (p.textContent?.trim().length ?? 0) >= 12);
+    if (prose.length < 2) continue;
+    if (!prose.some(p => accepted.has(p) || coveredBy(p, accepted) || complete.some(el => p.contains(el)))) {
+      reasons.add("body-not-captured");
+      complete.length = 0;
+      break;
+    }
+  }
   if (complete.length === 0) reasons.add("no-readable-content");
 
   const paragraphs = complete.filter(
@@ -600,9 +636,11 @@ function readingKind(): ReadingDocument["kind"] {
   const isNews = Boolean(
     document.querySelector("[itemtype*='NewsArticle'], [itemtype*='BlogPosting'], meta[property='og:type'][content='news']"),
   );
-  const isPaper = !isNews && (
-    Boolean(document.querySelector("meta[name='citation_title'], meta[name='citation_doi'], [itemtype*='ScholarlyArticle']")) ||
-    /(?:sciencedirect|nature|springer|wiley|pubs\.acs|pubs\.rsc|pubs\.aip|scitation|ieeexplore|science|plos|ncbi|arxiv|cell|tandfonline|sagepub|academic\.oup|cambridge|mdpi|frontiersin)\./i.test(window.location.hostname)
-  );
-  return isPaper ? "paper" : "article";
+  if (isNews || document.querySelector("h1.c-article-magazine-title")) return "article";
+  if (document.querySelector("meta[name='citation_title'], meta[name='citation_doi'], [itemtype*='ScholarlyArticle']")) return "paper";
+  const host = window.location.hostname.toLowerCase();
+  const journals = ["sciencedirect.com", "nature.com", "springer.com", "wiley.com", "pubs.acs.org", "pubs.rsc.org",
+    "pubs.aip.org", "scitation.org", "ieeexplore.ieee.org", "science.org", "plos.org", "ncbi.nlm.nih.gov",
+    "arxiv.org", "cell.com", "tandfonline.com", "sagepub.com", "academic.oup.com", "cambridge.org", "mdpi.com", "frontiersin.org"];
+  return journals.some(domain => host === domain || host.endsWith("." + domain)) ? "paper" : "article";
 }

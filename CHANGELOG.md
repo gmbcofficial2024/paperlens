@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.0.0
+
+- Match translated paragraphs by request-local ID throughout streaming and final rendering. Multi-paragraph responses must include an `id` such as `PARA_1`. Missing, ambiguous or invalid items are retried individually and can incur additional charges. Single-paragraph responses may omit the ID. Version 1 translation caches are no longer reused.
+- Keep the complete translation when alignment is partial. Use CSS highlights and ranges to preserve original text nodes on supported browsers. Add keyboard sentence navigation, Korean language tags, accessible progress and reduced motion.
+- Scope ancillary headings forward, recover short paragraphs and protect scientific captions. Filter navigation, author metadata and article cards. Stop before contacting a provider when the detected article body is missing from the result.
+- Exclude editable content from translation and summary. Honor inherited HTML translation modes for inline translations and preserve line breaks.
+- Keep stopped translations paused through page changes, show unresolved paragraph counts and resume on request. Show capture scope on the summary card and reduce repeated document scans.
+- Restrict storage access and credential-bearing settings responses, validate stream requests and evict older cache entries before writes near the storage limit.
+- Update Zod to 4.6.7 with dynamic compilation disabled for Manifest V3 and update the test DOM library to linkedom 0.18.15.
+- Test the packaged extension in a clean Chromium profile before release. Preserve provider choices, user keys, local typography preferences and the shared Gemini Flash Latest policy.
+
 ## 1.2.1
 
 - Refresh provider model catalogs to the latest official lineups (checked 2026-11-23): add Gemini 4 (`gemini-4-carbon`, `gemini-4-neon`, `gemini-4-hydrogen`) alongside `gemini-3.8-flash` and `gemini-3.5-flash-lite` on Vertex AI (with `gemini-4-hydrogen` default and `thinkingConfig.thinkingLevel = "LOW"` on Gemini 4 models) and in source Gemini API builds, update OpenAI to `gpt-6.2-astra`, `gpt-6.2-sol` (default, also native Codex summary default), and `gpt-6-luna`, and update Anthropic to `claude-fable-5-2`, `claude-opus-5-5`, `claude-sonnet-5-5`, and `claude-haiku-5-5` (with `thinking.type = "disabled"` for fast low-latency Haiku output).

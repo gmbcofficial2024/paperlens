@@ -5,7 +5,7 @@ import {
   buildSummaryPrompt,
   SUMMARY_SYSTEM_PROMPT,
 } from "../shared/summary-prompts";
-import {readingSettings, runtimeRequestError, isExtensionPageSender, translationConfigurationKey, assertTranslationConfiguration} from "../shared/runtime-policy";
+import {validStreamRequest, readingSettings, runtimeRequestError, isExtensionPageSender, translationConfigurationKey, assertTranslationConfiguration} from "../shared/runtime-policy";
 import { dispatchSummaryProviderOnce } from "../summary/flow";
 import { PROVIDERS } from "../shared/providers";
 import {
@@ -23,6 +23,17 @@ import type { ProviderCallOptions, ProviderPayloadResult } from "../shared/provi
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+// Never deliver the credentials-bearing storage record to a content script.
+void chrome.storage.local.setAccessLevel?.({accessLevel: "TRUSTED_CONTEXTS"}).catch(() => {
+  console.error("PaperLens could not restrict local storage access.");
+});
+
+async function notifyTypography({fontFamily, customFontFamily, fontScale}: ExtensionSettings): Promise<void> {
+  const tabs = await chrome.tabs.query({});
+  await Promise.allSettled(tabs.filter(tab => tab.id != null).map(tab =>
+    sendTabMessage(tab.id!, {type: "paperlens/typography", fontFamily, customFontFamily, fontScale})));
+}
 
 function toErrorMessage(err: unknown): string {
   if (err instanceof Error) return err.message;
@@ -405,11 +416,17 @@ chrome.runtime.onMessage.addListener((message: RuntimeRequest, sender, sendRespo
           const settings = await readSettings();
           const publicSettings = readingSettings(settings);
           publicSettings.translationConfigKey = await translationConfigurationKey(settings);
-          sendResponse({ ok: true, settings: isExtensionPageSender(sender, chrome.runtime.id) ? settings : publicSettings } as RuntimeResponse);
+          const trusted = isExtensionPageSender(sender, chrome.runtime.id);
+          const options = trusted && new URL(sender.url!).pathname === "/options.html";
+          sendResponse({
+            ok: true, settings: options ? settings : publicSettings,
+            ...(trusted && !options ? {hasKey: !!settings.providerSettings[settings.currentProvider].apiKey?.trim()} : {}),
+          } satisfies RuntimeResponse);
           return;
         }
         case "settings/update": {
           const settings = await writeSettings(message.settings);
+          void notifyTypography(settings).catch(() => undefined);
           sendResponse({ ok: true, settings } as RuntimeResponse);
           return;
         }
@@ -507,6 +524,11 @@ let connectedPorts = 0;
 
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== "paperlens-stream") return;
+  if (port.sender?.id !== chrome.runtime.id || port.sender?.tab?.id == null ||
+      (port.sender.url && !/^https?:\/\//.test(port.sender.url))) {
+    port.disconnect();
+    return;
+  }
 
   connectedPorts++;
   startKeepalive();
@@ -523,6 +545,10 @@ chrome.runtime.onConnect.addListener((port) => {
   });
 
   port.onMessage.addListener((msg: StreamRequest) => {
+    if (!validStreamRequest(msg)) {
+      port.postMessage({type: "stream-error", error: "Invalid PaperLens stream request."} satisfies StreamMessage);
+      return;
+    }
     if (msg.type === "stream/translate") {
       // Legacy single-paragraph streaming
       void (async () => {
@@ -573,7 +599,7 @@ chrome.runtime.onConnect.addListener((port) => {
         port.onDisconnect.addListener(abortOnDisconnect);
         try {
           const settings = await readSettings();
-          const sysPrompt = buildSystemPrompt(msg.customPrompt, msg.glossary ?? settings.glossary);
+          const sysPrompt = buildSystemPrompt(settings.customPrompt, settings.glossary);
           await assertTranslationConfiguration(settings, msg.configurationKey);
           const usrPrompt = buildUserPrompt(msg.paragraphTexts);
           const { fullText, usage } = await dispatchStream(sysPrompt, usrPrompt, settings, (delta) => {
@@ -584,7 +610,7 @@ chrome.runtime.onConnect.addListener((port) => {
             }
           }, controller.signal);
 
-          const paragraphs = parseSectionTranslationJson(fullText);
+          const paragraphs = parseSectionTranslationJson(fullText, msg.paragraphTexts.length);
           try {
             port.postMessage({
               type: "stream-section-done",

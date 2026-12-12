@@ -1,3 +1,5 @@
+import { isEditor, EDITOR_SELECTOR } from "../content/content-policy";
+
 export const SUMMARY_DOCUMENT_END_MARKER = "[PaperLens full document ends here]";
 
 export interface SummaryDocumentSection {
@@ -23,7 +25,9 @@ export function collectBrowserPlainTextSummarySection(
 
   if (!isPlainTextMime && !solePre) return null;
 
-  const text = (solePre ?? body).textContent ?? "";
+  const source = solePre ?? body;
+  if (isEditor(source) || source.querySelector(EDITOR_SELECTOR)) return null;
+  const text = source.textContent ?? "";
   if (!text.trim()) return null;
   return {
     heading: null,

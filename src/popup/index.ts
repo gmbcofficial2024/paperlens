@@ -34,8 +34,11 @@ function renderTabStatus(
       : "Translating...";
     badge.classList.remove("muted");
     translateLabel.textContent = tabStatus.visible ? "Hide Translations" : "Show Translations";
+  } else if (tabStatus.stopped) {
+    badge.textContent = "Stopped";
+    translateLabel.textContent = "Resume Translation";
   } else if (tabStatus.active && tabStatus.visible) {
-    badge.textContent = "Translated";
+    badge.textContent = tabStatus.failed ? "Incomplete (" + tabStatus.failed + ")" : "Translated";
     badge.classList.remove("muted");
     translateLabel.textContent = "Hide Translations";
   } else if (tabStatus.active && !tabStatus.visible) {
@@ -82,7 +85,7 @@ async function init() {
     const provider = PROVIDERS[settingsRes.settings.currentProvider];
     const ps = settingsRes.settings.providerSettings[settingsRes.settings.currentProvider];
     const model = ps.model || provider.defaultModel;
-    const hasKey = Boolean(ps.apiKey?.trim());
+    const hasKey = settingsRes.hasKey ?? Boolean(ps.apiKey?.trim());
     providerInfo.textContent = `${provider.name} / ${model} / Summary: ${settingsRes.settings.summary.provider}`;
     if (!hasKey && provider.requiresApiKey) {
       keyWarningText.textContent = `${provider.name} API 키가 아직 설정되지 않았습니다.`;

@@ -1,9 +1,12 @@
+import { isEditor, EDITOR_SELECTOR } from "./content-policy";
 import { renderSafeSummary } from "./safe-summary-renderer";
 import { isHorizontalFlex, isMultiTrackGrid } from "./translation-targets";
 
 const SUMMARY_BLOCK_ID = "paperlens-paper-summary";
 const BODY_ID = "paperlens-paper-summary-body";
 const SCOPE_REASON_LABELS: Record<string, string> = {
+  "body-not-captured": "표시된 본문과 추출 결과가 일치하지 않습니다.",
+  "article-boundary-uncertain": "본문과 주변 콘텐츠의 경계를 명확히 확인하지 못했습니다.",
   "abstract-only": "현재 공개된 초록만 읽었습니다. 정식 본문은 아직 제공되지 않습니다.",
   "access-restricted": "원문의 접근 제한이 감지되었습니다.",
   "content-not-loaded": "아직 불러오지 않은 원문이 있습니다.",
@@ -83,10 +86,11 @@ export function formatSummaryReadingNote(meta: ReadingNoteMetadata): string {
 }
 
 function collectCurrentNoteMetadata(state: SummaryBlockState): ReadingNoteMetadata {
+  const heading = document.querySelector("h1");
   const title =
     state.options.title?.trim() ||
     document.querySelector("meta[name='citation_title']")?.getAttribute("content")?.trim() ||
-    document.querySelector("h1")?.textContent?.trim() ||
+    (heading && !isEditor(heading) && !heading.querySelector(EDITOR_SELECTOR) ? heading.textContent?.trim() : "") ||
     document.title?.trim() ||
     undefined;
   const doi = document.querySelector("meta[name='citation_doi']")?.getAttribute("content")?.trim() || undefined;
@@ -189,6 +193,8 @@ function expandBody(state: SummaryBlockState): void {
 
 function makeBlock(block: HTMLElement): SummaryBlockState {
   block.className = "paperlens-summary";
+  block.lang = "ko";
+  block.setAttribute("translate", "no");
   block.setAttribute("aria-label", "PaperLens 읽기 노트");
   const top = element("header", "paperlens-summary-top");
   const brand = element("span", "paperlens-summary-brand", "PaperLens");
@@ -207,7 +213,9 @@ function makeBlock(block: HTMLElement): SummaryBlockState {
     option.textContent = label;
     kind.appendChild(option);
   }
-  intro.append(title, kind);
+  const heading = element("div", "paperlens-summary-heading");
+  heading.append(title, element("span", "paperlens-summary-coverage"));
+  intro.append(heading, kind);
 
   const body = element("div", "paperlens-summary-body");
   body.id = BODY_ID;
@@ -289,6 +297,9 @@ export function createSummaryBlock(options: SummaryBlockOptions = {}): HTMLEleme
   state.phase = "running";
   state.summary = "";
   state.scope = null;
+  block.classList.remove("paperlens-summary-partial");
+  const coverage = block.querySelector(".paperlens-summary-coverage");
+  if (coverage) coverage.textContent = "";
   state.sourceUpdate = null;
   state.notice?.remove();
   state.notice = null;
@@ -297,16 +308,17 @@ export function createSummaryBlock(options: SummaryBlockOptions = {}): HTMLEleme
   state.body.textContent = "원문을 읽고 요약하고 있습니다.";
   expandBody(state);
   updateState(block, state);
+  if (document.designMode === "on") return block;
   if (!existing || options.insertionAnchor?.isConnected) {
     const anchor = options.insertionAnchor?.isConnected ? options.insertionAnchor : findSummaryInsertionAnchor();
-    if (anchor?.parentNode) {
+    if (anchor?.parentNode && !isEditor(anchor)) {
       const placement = resolveSummaryPlacement(anchor);
       if (placement.position === "after") {
         placement.target.after(block);
       } else {
         placement.target.parentNode?.insertBefore(block, placement.target);
       }
-    } else {
+    } else if (!isEditor(document.body)) {
       document.body.prepend(block);
     }
   }
@@ -345,6 +357,10 @@ export function setSummaryBlockScope(block: HTMLElement, scope: SummaryBlockScop
   const state = states.get(block);
   if (!state) return;
   state.scope = scope;
+  block.classList.toggle("paperlens-summary-partial", scope.partial);
+  const coverage = block.querySelector(".paperlens-summary-coverage");
+  if (coverage) coverage.textContent = (scope.partial ? "일부 원문 · " : "") +
+    scope.paragraphCount + "개 문단 · " + scope.sectionCount + "개 섹션";
   const count = (value: number) => Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0;
   const counts = element("p", "", `본문 ${count(scope.paragraphCount)}개, 섹션 ${count(scope.sectionCount)}개, 그림 설명 ${count(scope.captionCount)}개, 표 ${count(scope.tableCount)}개`);
   const note = element("p", "", scope.partial
@@ -386,6 +402,7 @@ export function hasSummaryBlock(): boolean {
 export function scrollToSummaryBlock(): boolean {
   const block = document.getElementById(SUMMARY_BLOCK_ID);
   if (!block?.isConnected) return false;
-  block.scrollIntoView?.({ behavior: "smooth", block: "start" });
+  const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  block.scrollIntoView?.({ behavior: reduce ? "instant" : "smooth", block: "start" });
   return true;
 }

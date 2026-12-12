@@ -88,32 +88,42 @@ function parseModelJson(raw: string): any {
   }
 }
 
-export function parseTranslationJson(raw: string): { translation: string; alignment: SentenceAlignment[] } {
-  const parsed = parseModelJson(raw);
-  if (parsed.paragraphs && Array.isArray(parsed.paragraphs) && parsed.paragraphs.length === 1) {
-    return {
-      translation: parsed.paragraphs[0].translation ?? "",
-      alignment: Array.isArray(parsed.paragraphs[0].alignment) ? parsed.paragraphs[0].alignment : [],
-    };
-  }
-  return {
-    translation: parsed.translation ?? "",
-    alignment: Array.isArray(parsed.alignment) ? parsed.alignment : [],
-  };
+export function validParagraph(value: unknown): ParagraphResult | null {
+  if (!value || typeof value !== "object") return null;
+  const {translation, alignment} = value as Partial<ParagraphResult>;
+  if (typeof translation !== "string" || !translation.trim()) return null;
+  const safe = Array.isArray(alignment) && alignment.every(item =>
+    item && typeof item.original === "string" && typeof item.translated === "string");
+  return {translation, alignment: safe ? alignment : []};
 }
 
-export function parseSectionTranslationJson(raw: string): ParagraphResult[] {
+export function parseTranslationJson(raw: string): ParagraphResult {
+  const result = parseSectionTranslationJson(raw, 1)[0];
+  if (!result?.translation) throw new Error("Invalid paragraph translation.");
+  return result;
+}
+
+// IDs are local to a single request. Unverified results leave a hole instead
+// of shifting later translations. Single-paragraph custom servers need no ID.
+export function parseSectionTranslationJson(raw: string, expected?: number): ParagraphResult[] {
   const parsed = parseModelJson(raw);
-  if (parsed.paragraphs && Array.isArray(parsed.paragraphs)) {
-    return parsed.paragraphs.map((p: any) => ({
-      translation: p.translation ?? "",
-      alignment: Array.isArray(p.alignment) ? p.alignment : [],
-    }));
+  const items: unknown[] = Array.isArray(parsed?.paragraphs) ? parsed.paragraphs : [parsed];
+  const empty = (): ParagraphResult => ({translation: "", alignment: []});
+  if (expected === undefined) return items.map(item => validParagraph(item) ?? empty());
+  const results = Array.from({length: expected}, empty);
+  const seen = new Set<number>();
+  for (const item of items) {
+    const id = (item as {id?: unknown} | null)?.id;
+    const index = expected === 1 && items.length === 1 && id === undefined ? 0 : markerIndex(id);
+    if (index < 0 || index >= expected) continue;
+    results[index] = seen.has(index) ? empty() : validParagraph(item) ?? empty();
+    seen.add(index);
   }
-  return [{
-    translation: parsed.translation ?? "",
-    alignment: Array.isArray(parsed.alignment) ? parsed.alignment : [],
-  }];
+  return results;
+}
+
+function markerIndex(id: unknown): number {
+  return typeof id === "string" && /^PARA_[1-9][0-9]*$/.test(id) ? Number(id.slice(5)) - 1 : -1;
 }
 
 function decodePartialJsonString(rawInner: string): string | null {
@@ -143,7 +153,7 @@ function decodePartialJsonString(rawInner: string): string | null {
  * of shape {"paragraphs":[{"translation":"...","alignment":[...]}, ...]}.
  * Returns strings indexed by paragraph position (including live in-progress text).
  */
-export function extractStreamingParagraphTranslations(raw: string): Array<string | undefined> {
+export function extractStreamingParagraphTranslations(raw: string, expected?: number): Array<string | undefined> {
   const cleaned = raw.trimStart().replace(/^```(?:json)?\s*/i, "");
   const results: Array<string | undefined> = [];
 
@@ -206,6 +216,8 @@ export function extractStreamingParagraphTranslations(raw: string): Array<string
 
   // Walk inside the "paragraphs" array, tracking object depth relative to each item.
   let itemIndex = -1;
+  let target = -1;
+  const used = new Set<number>();
   let objDepth = 0;
   let arrDepth = 0;
 
@@ -214,6 +226,18 @@ export function extractStreamingParagraphTranslations(raw: string): Array<string
     if (ch === "\"") {
       const str = readString();
       if (!str?.complete) return results;
+      if (expected !== undefined && objDepth === 1 && arrDepth === 0 && str.value === "id") {
+        skipWs();
+        if (cleaned[i] === ":") {
+          i++;
+          skipWs();
+          const id = readString();
+          if (!id?.complete) return results;
+          const index = markerIndex(id.value);
+          target = index >= 0 && index < expected && !used.has(index) ? index : -1;
+          used.add(index);
+        }
+      }
       if (objDepth === 1 && arrDepth === 0 && str.value === "translation" && itemIndex >= 0) {
         skipWs();
         if (cleaned[i] === ":") {
@@ -222,7 +246,7 @@ export function extractStreamingParagraphTranslations(raw: string): Array<string
           if (cleaned[i] === "\"") {
             const val = readString();
             if (val && val.value.length > 0) {
-              results[itemIndex] = val.value;
+              if (target >= 0) results[target] = val.value;
             }
             if (!val?.complete) return results;
           }
@@ -232,7 +256,10 @@ export function extractStreamingParagraphTranslations(raw: string): Array<string
     }
 
     if (ch === "{") {
-      if (objDepth === 0 && arrDepth === 0) itemIndex += 1;
+      if (objDepth === 0 && arrDepth === 0) {
+        itemIndex += 1;
+        target = expected === undefined || (expected === 1 && itemIndex === 0) ? itemIndex : -1;
+      }
       objDepth += 1;
     } else if (ch === "}") {
       objDepth = Math.max(0, objDepth - 1);

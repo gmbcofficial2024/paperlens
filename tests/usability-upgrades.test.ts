@@ -28,7 +28,7 @@ import type { RuntimeRequest, RuntimeResponse } from "../src/shared/messages";
 import { buildSystemPrompt, parseGlossary } from "../src/shared/prompts";
 import { runtimeRequestError, translationConfigurationKey } from "../src/shared/runtime-policy";
 import { defaultSettings, mergeSettings } from "../src/shared/schema";
-import { extractStreamingParagraphTranslations } from "../src/shared/translation-json";
+import { extractStreamingParagraphTranslations, parseSectionTranslationJson } from "../src/shared/translation-json";
 import { resolveFontFamilyCss, sanitizeCustomFontFamily } from "../src/shared/typography";
 import type { ExtensionSettings } from "../src/shared/types";
 
@@ -146,6 +146,35 @@ async function waitFor(condition: () => boolean, label: string): Promise<void> {
   assert.fail(`Timed out waiting for ${label}`);
 }
 
+test("responses use request-local IDs even with reordered or missing items", () => {
+  const raw = JSON.stringify({paragraphs: [
+    {id: "PARA_3", translation: "third", alignment: [{original: "three", translated: 3}]},
+    {id: "PARA_1", translation: "first", alignment: []},
+    {id: "PARA_55", translation: "out of range"},
+    {translation: "ambiguous"},
+  ]});
+  assert.deepEqual(parseSectionTranslationJson(raw, 3), [
+    {translation: "first", alignment: []}, {translation: "", alignment: []}, {translation: "third", alignment: []},
+  ]);
+  const partial = extractStreamingParagraphTranslations(raw, 3);
+  assert.equal(partial[0], "first");
+  assert.equal(partial[1], undefined);
+  assert.equal(partial[2], "third");
+  assert.equal(partial.length, 3);
+});
+
+test("duplicate IDs require a repair and a legacy response only works alone", () => {
+  const duplicate = JSON.stringify({paragraphs: [
+    {id: "PARA_2", translation: "two"}, {id: "PARA_2", translation: "another"},
+    {id: "PARA_1", translation: "one"},
+  ]});
+  assert.deepEqual(parseSectionTranslationJson(duplicate, 2).map(p => p.translation), ["one", ""]);
+  const single = '{"paragraphs":[{"translation":"one"}]}';
+  assert.deepEqual(extractStreamingParagraphTranslations(single, 2), []);
+  assert.deepEqual(parseSectionTranslationJson(single, 2).map(p => p.translation), ["", ""]);
+  assert.equal(parseSectionTranslationJson(single, 1)[0].translation, "one");
+});
+
 test("extractStreamingParagraphTranslations streams live paragraphs without colliding with nested alignment", () => {
   assert.deepEqual(
     extractStreamingParagraphTranslations('```json\n{"paragraphs":[{"translation":"강유전체 박막의 누설 전류'),
@@ -185,7 +214,7 @@ test("incremental streaming renders partial paragraphs before stream-section-don
     await waitFor(() => ports[0]?.postedMessages.length === 1, "streaming request");
     const port = ports[0];
 
-    port.emitMessage({ type: "stream-chunk", delta: '{"paragraphs":[{"translation":"첫 번째 ' });
+    port.emitMessage({ type: "stream-chunk", delta: '{"paragraphs":[{"id":"PARA_1","translation":"첫 번째 ' });
     const blocks = Array.from(document.querySelectorAll<HTMLElement>(".paperlens-translation"));
     assert.equal(blocks[0].textContent, "첫 번째 ");
     assert.equal(blocks[0].classList.contains("paperlens-streaming"), true);
@@ -194,7 +223,7 @@ test("incremental streaming renders partial paragraphs before stream-section-don
 
     port.emitMessage({
       type: "stream-chunk",
-      delta: '과학 문단.","alignment":[]},{"translation":"두 번째 과학 문단',
+      delta: '과학 문단.","alignment":[]},{"id":"PARA_2","translation":"두 번째 과학 문단',
     });
     assert.equal(blocks[0].textContent, "첫 번째 과학 문단.");
     assert.equal(blocks[1].textContent, "두 번째 과학 문단");
@@ -316,6 +345,9 @@ test("stop cancels remaining work, preserves completed translations, and exposes
     assert.equal(remainingBlocks.length, 1, "unresolved skeleton must be removed while keeping completed block");
     assert.equal(remainingBlocks[0].textContent, "첫 번째 완료 번역");
     assert.ok(document.getElementById("paperlens-page-toast"), "page toast confirms stop");
+    await session.refresh();
+    assert.equal(ports.length, 2, "DOM refresh cannot resume a stopped session");
+    assert.equal(session.getStatus().stopped, true);
   } finally {
     session.reset();
     restore();

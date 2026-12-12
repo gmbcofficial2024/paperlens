@@ -1,7 +1,7 @@
 import { hashText } from "../shared/cache";
 import { sendRuntimeMessage } from "../shared/messages";
 import type { StreamMessage, StreamRequest } from "../shared/stream-protocol";
-import { extractStreamingParagraphTranslations } from "../shared/translation-json";
+import { extractStreamingParagraphTranslations, validParagraph } from "../shared/translation-json";
 import type {
   CacheEntry,
   ExtensionSettings,
@@ -15,7 +15,7 @@ import {
   unwrapSentenceSpansWithin,
   wrapSentences,
 } from "./highlight";
-import { extractParagraphText, isSourceHidden } from "./text-extraction";
+import { translationInput, translationEnabled, isSourceHidden } from "./text-extraction";
 import {
   createTranslationBlock,
   removeAllBlocks,
@@ -24,6 +24,7 @@ import {
   finalizeBlock,
   updateStreamingBlock,
 } from "./translation-block";
+import { isEditor, SOURCE_UI_SELECTOR, GATE_SELECTOR } from "./content-policy";
 import { collectTranslatableSections } from "./translation-targets";
 import {
   addUsage,
@@ -42,6 +43,8 @@ export interface TranslationSessionStatus {
   active: boolean;
   visible: boolean;
   inProgress: boolean;
+  stopped?: boolean;
+  failed?: number;
   done: number;
   total: number;
 }
@@ -69,6 +72,7 @@ export interface PageTranslationSessionOptions {
 interface PreparedParagraph {
   element: HTMLElement;
   text: string;
+  literals: string[];
   id: string;
   block: HTMLElement;
 }
@@ -81,6 +85,29 @@ interface PreparedSection {
 
 interface OwnedPort {
   cancel(): void;
+}
+
+function currentSource(paragraph: PreparedParagraph): boolean {
+  const {element, text, literals} = paragraph;
+  if (!element.isConnected || isEditor(element) || !translationEnabled(element) ||
+      element.closest(SOURCE_UI_SELECTOR + "," + GATE_SELECTOR) || isSourceHidden(element)) return false;
+  const current = translationInput(element);
+  return current.text === text && current.literals.length === literals.length &&
+    current.literals.every((value, i) => value === literals[i]);
+}
+
+function restoreLiterals(result: ParagraphResult, literals: string[]): ParagraphResult | null {
+  if (!literals.length) return result;
+  const restore = (text: string) => text.replace(/\[\[PL_KEEP_(\d+)\]\]/g,
+    (token, index) => literals[Number(index) - 1] ?? token);
+  const markers = result.translation.match(/\[\[PL_KEEP_\d+\]\]/g) ?? [];
+  const unique = new Set<string>(markers);
+  if (markers.length !== literals.length ||
+      !literals.every((_, i) => unique.has("[[PL_KEEP_" + (i + 1) + "]]"))) return null;
+  return {
+    translation: restore(result.translation),
+    alignment: result.alignment.map(a => ({original: restore(a.original), translated: restore(a.translated)})),
+  };
 }
 
 const FIRST_BATCH_PARAGRAPHS = 3;
@@ -104,7 +131,7 @@ function isUsableCacheEntry(
       alignment?: unknown;
     };
     if (
-      typeof candidate.translation !== "string" ||
+      typeof candidate.translation !== "string" || !candidate.translation.trim() ||
       !Array.isArray(candidate.alignment)
     ) {
       return false;
@@ -243,6 +270,7 @@ async function runWithConcurrency(
 
 class PageTranslationSessionImpl implements PageTranslationSession {
   private active = false;
+  private stopped = false;
   private visible = true;
   private inProgress = false;
   private refreshPending = false;
@@ -263,8 +291,10 @@ class PageTranslationSessionImpl implements PageTranslationSession {
   getStatus(): TranslationSessionStatus {
     return {
       active: this.active,
+      stopped: this.stopped,
+      failed: [...this.ownedParagraphs].filter(p => p.block.classList.contains("paperlens-error")).length,
       visible: this.visible,
-      inProgress: this.inProgress,
+      inProgress: this.inProgress || this.ownedPorts.size > 0,
       done: this.completedCount,
       total: this.totalCount,
     };
@@ -273,6 +303,7 @@ class PageTranslationSessionImpl implements PageTranslationSession {
   private bindWidgetCallbacks(): void {
     configureWidget({
       onStop: () => this.stop(),
+      onResume: () => { void this.resume(); },
       onReadingModeChange: (mode) => this.handleReadingModeChange(mode),
       ...(this.options.onRequestSummary ? { onSummary: this.options.onRequestSummary } : {}),
     });
@@ -293,7 +324,18 @@ class PageTranslationSessionImpl implements PageTranslationSession {
     }
   }
 
+  private async resume(): Promise<void> {
+    this.stopped = false;
+    this.visible = true;
+    toggleBlocksVisibility(true);
+    setWidgetReadingMode(this.lastVisibleMode);
+    setWidgetRunning(false);
+    showWidget();
+    await this.refresh();
+  }
+
   async toggle(): Promise<void> {
+    if (this.stopped) return this.resume();
     if (this.active && this.visible) {
       this.visible = false;
       toggleBlocksVisibility(false);
@@ -316,8 +358,8 @@ class PageTranslationSessionImpl implements PageTranslationSession {
   }
 
   async refresh(): Promise<void> {
-    if (!this.active || !this.visible) return;
-    if (this.inProgress) {
+    if (this.stopped || !this.active || !this.visible) return;
+    if (this.inProgress || this.ownedPorts.size > 0) {
       this.refreshPending = true;
       return;
     }
@@ -357,12 +399,14 @@ class PageTranslationSessionImpl implements PageTranslationSession {
       destroyWidget();
       showPageToast("번역을 중단했습니다.");
     } else {
+      this.stopped = true;
       setWidgetRunning(false, true);
       showPageToast("번역을 중단했습니다. 완료된 문단은 유지됩니다.");
     }
   }
 
   reset(): void {
+    this.stopped = false;
     this.generation++;
     this.runToken++;
 
@@ -420,6 +464,11 @@ class PageTranslationSessionImpl implements PageTranslationSession {
         if (!this.isCurrentRun(runGeneration, activeRunToken)) return;
       }
 
+      const scheduler = (globalThis as {scheduler?: {yield?: () => Promise<void>}}).scheduler;
+      if (scheduler?.yield && document.getElementsByTagName("*").length > 800) {
+        await scheduler.yield();
+        if (!this.isCurrentRun(runGeneration, activeRunToken)) return;
+      }
       const sections = sortSectionsByViewportPriority(this.prepareSections(runGeneration));
       if (sections.length === 0) {
         if (initialStart) {
@@ -457,7 +506,7 @@ class PageTranslationSessionImpl implements PageTranslationSession {
     } finally {
       if (this.isCurrentRun(runGeneration, activeRunToken)) {
         this.inProgress = false;
-        setWidgetRunning(false, false);
+        setWidgetRunning(this.ownedPorts.size > 0, false, this.getStatus().failed);
         if (this.refreshPending) {
           this.refreshPending = false;
           void this.refresh();
@@ -496,10 +545,11 @@ class PageTranslationSessionImpl implements PageTranslationSession {
 
     for (const section of targetSections) {
       const validParagraphs = section.paragraphs
-        .map((element) => ({ element, text: extractParagraphText(element) }))
-        .filter(({ element, text }) => {
+        .map((element) => ({ element, ...translationInput(element) }))
+        .filter(({ element, text, literals }) => {
           const previous = existing.get(element);
-          if (previous?.text === text) return false;
+          if (previous?.text === text && previous.block.isConnected &&
+              previous.literals.length === literals.length && previous.literals.every((v, i) => v === literals[i])) return false;
           if (previous) {
             this.releaseParagraph(previous);
           }
@@ -520,12 +570,13 @@ class PageTranslationSessionImpl implements PageTranslationSession {
         const chunk = validParagraphs.slice(start, start + batchSize);
         start += chunk.length;
 
-        const paragraphs = chunk.map(({ element, text }) => {
+        const paragraphs = chunk.map(({ element, text, literals }) => {
           const id = `pl-${runGeneration}-${this.paragraphIndex++}`;
           element.setAttribute("data-paperlens-id", id);
           const paragraph: PreparedParagraph = {
             element,
             text,
+            literals,
             id,
             block: createTranslationBlock(element, id),
           };
@@ -549,21 +600,16 @@ class PageTranslationSessionImpl implements PageTranslationSession {
     section: PreparedSection,
     results: ParagraphResult[],
   ): void {
-    const accepted = new Set(
-      collectTranslatableSections({ includeTranslatedParagraphs: true })
-        .flatMap((item) => item.paragraphs),
-    );
-    const count = Math.min(section.paragraphs.length, results.length);
-    for (let index = 0; index < count; index++) {
-      const paragraph = section.paragraphs[index];
-      if (!paragraph.element.isConnected || isSourceHidden(paragraph.element) || !accepted.has(paragraph.element)) {
+    for (const [index, paragraph] of section.paragraphs.entries()) {
+      if (!this.ownedParagraphs.has(paragraph)) continue;
+      if (!currentSource(paragraph)) {
         this.releaseParagraph(paragraph);
+        this.refreshPending = true;
         continue;
       }
-      if (!this.ownedParagraphs.has(paragraph) || extractParagraphText(paragraph.element) !== paragraph.text) {
-        continue;
-      }
-      const result = results[index];
+      const parsed = validParagraph(results[index]);
+      const result = parsed && restoreLiterals(parsed, paragraph.literals);
+      if (!result) continue;
       paragraph.block.classList.remove("paperlens-error");
       finalizeBlock(paragraph.block, result.translation);
 
@@ -578,20 +624,13 @@ class PageTranslationSessionImpl implements PageTranslationSession {
         enableCrossHighlight();
       }
     }
-
-    for (let index = count; index < section.paragraphs.length; index++) {
-      setBlockError(
-        section.paragraphs[index].block,
-        "Translation missing for this paragraph",
-      );
-    }
   }
 
   private resetSectionBlocks(section: PreparedSection): void {
     for (const paragraph of section.paragraphs) {
       paragraph.block.classList.remove("paperlens-error", "paperlens-streaming");
       paragraph.block.classList.add("paperlens-skeleton");
-      paragraph.block.textContent = "Translating...";
+      paragraph.block.textContent = "번역 중...";
     }
   }
 
@@ -626,20 +665,24 @@ class PageTranslationSessionImpl implements PageTranslationSession {
     const paragraphIds = section.paragraphs.map(({ id }) => id);
     const glossary = settings.glossary?.trim() || undefined;
     const sectionHash = await hashText(JSON.stringify({
-      version: 2,
+      version: 3,
       provider: settings.currentProvider,
       model: settings.providerSettings[settings.currentProvider].model,
       configurationKey: settings.translationConfigKey,
       customPrompt: settings.customPrompt,
       ...(glossary ? { glossary } : {}),
       paragraphTexts,
+      ...(section.paragraphs.some(p => p.literals.length)
+        ? { literals: section.paragraphs.map(p => p.literals) }
+        : {}),
     }));
     if (!this.isCurrentRun(runGeneration, activeRunToken)) return;
 
     if (settings.cacheEnabled) {
       const cached = await getCachedFromStorage(sectionHash);
       if (!this.isCurrentRun(runGeneration, activeRunToken)) return;
-      if (isUsableCacheEntry(cached, section.paragraphs.length)) {
+      if (isUsableCacheEntry(cached, section.paragraphs.length) &&
+          cached.paragraphs.every((p, i) => restoreLiterals(p, section.paragraphs[i].literals))) {
         this.applySectionResults(section, cached.paragraphs);
         addUsage(undefined);
         return;
@@ -718,6 +761,12 @@ class PageTranslationSessionImpl implements PageTranslationSession {
         ) {
           return;
         }
+        if (section.paragraphs.some(p => !this.ownedParagraphs.has(p) || !currentSource(p))) {
+          for (const p of section.paragraphs) this.releaseParagraph(p);
+          this.refreshPending = true;
+          finish();
+          return;
+        }
         streamBuffer = "";
         lastStreamed = [];
         port.postMessage({
@@ -750,8 +799,9 @@ class PageTranslationSessionImpl implements PageTranslationSession {
       };
 
       const workingRetry = (): void => {
-        if (!this.isCurrent(runGeneration)) return;
+        if (!this.isCurrent(runGeneration) || this.stopped) return;
         this.resetSectionBlocks(section);
+        setWidgetRunning(true);
         void this.streamSection(
           section,
           paragraphTexts,
@@ -760,7 +810,14 @@ class PageTranslationSessionImpl implements PageTranslationSession {
           settings,
           runGeneration,
           this.runToken,
-        );
+        ).then(() => {
+          if (!this.isCurrent(runGeneration) || this.inProgress || this.ownedPorts.size) return;
+          setWidgetRunning(false, this.stopped, this.getStatus().failed);
+          if (this.refreshPending) {
+            this.refreshPending = false;
+            void this.refresh();
+          }
+        });
       };
 
       const completeSuccessfully = (
@@ -769,23 +826,39 @@ class PageTranslationSessionImpl implements PageTranslationSession {
       ): void => {
         terminalReceived = true;
         cancelRetries();
-        this.applySectionResults(section, results);
-        addUsage(usage);
-
         void (async () => {
           try {
+            addUsage(usage);
+            const normalized = section.paragraphs.map((p, i) => {
+              const result = results?.length === section.paragraphs.length ? validParagraph(results[i]) : null;
+              return result && restoreLiterals(result, p.literals) ? result : null;
+            });
+            this.applySectionResults(section, normalized.map(r => r ?? {translation: "", alignment: []}));
+            if (normalized.some(r => !r)) {
+              // A missing ID is never inferred by position. Retry each missing
+              // source once in isolation, respecting the current concurrency slot.
+              if (section.paragraphs.length === 1) {
+                this.settleTerminalBlocks(section, "Translation missing for this paragraph", workingRetry);
+                return;
+              }
+              for (const [i, p] of section.paragraphs.entries()) {
+                if (!this.isCurrentRun(runGeneration, activeRunToken)) return;
+                if (normalized[i] || !this.ownedParagraphs.has(p)) continue;
+                const single = {...section, paragraphs: [p]};
+                this.resetSectionBlocks(single);
+                await this.translateSection(single, settings, runGeneration, activeRunToken);
+              }
+              return;
+            }
             if (settings.cacheEnabled) {
               await putCachedToStorage({
-                hash: sectionHash,
-                paragraphs: results.slice(0, section.paragraphs.length),
-                timestamp: Date.now(),
-                size: 0,
-              });
+                hash: sectionHash, paragraphs: normalized as ParagraphResult[], timestamp: Date.now(), size: 0,
+              }).catch(() => undefined);
             }
           } catch {
-            // Cache persistence is best-effort and must not strand the session.
+            this.settleTerminalBlocks(section, "Unable to display translation", workingRetry);
           } finally {
-            if (this.isCurrent(runGeneration)) finish();
+            finish();
           }
         })();
       };
@@ -797,13 +870,13 @@ class PageTranslationSessionImpl implements PageTranslationSession {
         switch (message.type) {
           case "stream-chunk": {
             streamBuffer += message.delta;
-            const partials = extractStreamingParagraphTranslations(streamBuffer);
+            const partials = extractStreamingParagraphTranslations(streamBuffer, section.paragraphs.length);
             const limit = Math.min(partials.length, section.paragraphs.length);
             for (let index = 0; index < limit; index += 1) {
               const text = partials[index];
               if (!text || text === lastStreamed[index]) continue;
               const paragraph = section.paragraphs[index];
-              if (!this.ownedParagraphs.has(paragraph) || !paragraph.element.isConnected) continue;
+              if (!this.ownedParagraphs.has(paragraph) || !paragraph.element.isConnected || paragraph.literals.length) continue;
               lastStreamed[index] = text;
               updateStreamingBlock(paragraph.block, text);
             }
@@ -827,7 +900,7 @@ class PageTranslationSessionImpl implements PageTranslationSession {
           }
           case "stream-error": {
             const retryable =
-              !isTerminalProviderError(message.error) && retries < MAX_RETRIES;
+              !message.error.includes("Invalid PaperLens stream") && !isTerminalProviderError(message.error) && retries < MAX_RETRIES;
             if (retryable) {
               if (retryPending) return;
               retries++;

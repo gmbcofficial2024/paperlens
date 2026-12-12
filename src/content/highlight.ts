@@ -1,12 +1,14 @@
 import type { SentenceAlignment } from "../shared/types";
+import { EDITOR_SELECTOR } from "./content-policy";
 import { isSourceHidden } from "./text-extraction";
 
 const SENTENCE_CLASS = "paperlens-sentence";
 const HIGHLIGHT_CLASS = "paperlens-highlight";
 const PINNED_CLASS = "paperlens-highlight-pinned";
-const GAP_CLASS = "paperlens-sentence-gap"; // unmatched text, no cross-highlight
+const ranges = new Map<string, Map<string, Range[]>>();
 
 const SKIP_WRAP_SUBTREE_SELECTOR = [
+  EDITOR_SELECTOR,
   ".paperlens-translation",
   ".paperlens-summary",
   "[data-paperlens-ui]",
@@ -60,6 +62,10 @@ function collectHighlightableTextNodes(root: HTMLElement): {
     const element = current as Element;
     if (element.matches(SKIP_WRAP_SUBTREE_SELECTOR) || isSourceHidden(element, hiddenCache)) {
       continue;
+    }
+    if (element.tagName === "BR") {
+      parts.push("\n");
+      offset++;
     }
     const childAtomic = atomic || element.matches(ATOMIC_UNWRAPPABLE_SELECTOR);
     for (let index = element.childNodes.length - 1; index >= 0; index -= 1) {
@@ -169,8 +175,6 @@ function buildNormMap(str: string): { norm: string; toOrig: number[] } {
   return { norm, toOrig };
 }
 
-const ABBREV_RE = /\b(?:Fig|Figs|Eq|Eqs|Ref|Refs|et al|e\.g|i\.e|vs|Dr|Prof|No|Vol|pp|approx)\./gi;
-
 // Find `needle` within `haystack` starting from `searchFrom`, tolerating whitespace.
 // Returns [startIndex, endIndex] in the ORIGINAL haystack, or null.
 function findSentenceInText(
@@ -188,233 +192,76 @@ function findSentenceInText(
   if (normIdx === -1) {
     normIdx = normSlice.toLowerCase().indexOf(normNeedle.toLowerCase());
   }
-  if (normIdx === -1) {
-    // Try matching just the first 40 chars (LLM may have slightly truncated the sentence)
-    const shortNeedle = normNeedle.slice(0, 40);
-    if (shortNeedle.length >= 20) {
-      normIdx = normSlice.indexOf(shortNeedle);
-      if (normIdx === -1) {
-        normIdx = normSlice.toLowerCase().indexOf(shortNeedle.toLowerCase());
-      }
-      if (normIdx !== -1) {
-        // Find where this sentence likely ends: next sentence boundary after the start
-        const endSearch = normSlice.slice(normIdx + shortNeedle.length);
-        // Protect abbreviations so "Fig." doesn't look like a sentence boundary
-        const safeEnd = endSearch.replace(ABBREV_RE, (m) => m.replace(/\./g, "\u0000"));
-        const boundaryMatch = safeEnd.match(/[.!?](?:\s|$)/);
-        const boundaryOffset = boundaryMatch
-          ? normIdx + shortNeedle.length + boundaryMatch.index! + 1
-          : Math.min(normIdx + normNeedle.length, normSlice.length);
-        const clampedEnd = Math.min(boundaryOffset, normSlice.length);
-        return [
-          searchFrom + toOrig[normIdx],
-          searchFrom + (toOrig[clampedEnd] !== undefined ? toOrig[clampedEnd] : slice.length),
-        ];
-      }
-    }
-    return null;
-  }
-
+  if (normIdx === -1) return null;
   const endIdx = Math.min(normIdx + normNeedle.length, normSlice.length);
   return [searchFrom + toOrig[normIdx], searchFrom + toOrig[endIdx]];
 }
 
-// ---------------------------------------------------------------------------
-// Fallback sentence splitter for gap regions
-// ---------------------------------------------------------------------------
-
-function splitGapIntoSentences(text: string): string[] {
-  if (!text.trim()) return [];
-  // Protect abbreviations
-  const safe = text.replace(ABBREV_RE, (m) => m.replace(/\./g, "\u0000"));
-  const parts = safe.split(/(?<=[.!?])\s+/);
-  return parts
-    .map((p) => p.replace(/\u0000/g, ".").trim())
-    .filter((p) => p.length > 0);
+function canHighlight(): boolean {
+  return typeof CSS !== "undefined" && !!CSS.highlights && typeof Highlight !== "undefined" &&
+    typeof document.createRange === "function";
 }
 
-// ---------------------------------------------------------------------------
-// Wrap original paragraph sentences in-place on safe text nodes
-// ---------------------------------------------------------------------------
-
-function wrapOriginalSentences(
-  el: HTMLElement,
-  alignment: SentenceAlignment[],
-): { matchedCount: number; gapIndices: number[] } {
-  const { nodes: indexedNodes, fullText } = collectHighlightableTextNodes(el);
-  if (!fullText.trim()) return { matchedCount: 0, gapIndices: [] };
-
-  // Phase 1: find positions for all alignment sentences
-  const positions: Array<{ idx: number; start: number; end: number }> = [];
-  let cursor = 0;
-
-  for (let i = 0; i < alignment.length; i++) {
-    const sentence = alignment[i].original;
-    if (!sentence?.trim()) continue;
-
-    const found = findSentenceInText(fullText, sentence, cursor);
-    if (found) {
-      positions.push({ idx: i, start: found[0], end: found[1] });
-      cursor = found[1];
-    }
-  }
-
-  if (positions.length === 0) return { matchedCount: 0, gapIndices: [] };
-
-  // Phase 2: find gap regions (uncovered text between/after matched sentences)
-  const gaps: Array<{ start: number; end: number }> = [];
-
-  if (positions[0].start > 0) {
-    const gapText = fullText.slice(0, positions[0].start).trim();
-    if (gapText.length > 20) {
-      gaps.push({ start: 0, end: positions[0].start });
-    }
-  }
-  for (let i = 0; i < positions.length - 1; i++) {
-    const gapStart = positions[i].end;
-    const gapEnd = positions[i + 1].start;
-    if (gapEnd > gapStart) {
-      const gapText = fullText.slice(gapStart, gapEnd).trim();
-      if (gapText.length > 20) {
-        gaps.push({ start: gapStart, end: gapEnd });
-      }
-    }
-  }
-  const lastEnd = positions[positions.length - 1].end;
-  if (lastEnd < fullText.length) {
-    const gapText = fullText.slice(lastEnd).trim();
-    if (gapText.length > 20) {
-      gaps.push({ start: lastEnd, end: fullText.length });
-    }
-  }
-
-  // Phase 3: split gaps into sentences and assign indices
-  let nextIdx = alignment.length;
-  const gapPositions: Array<{ idx: number; start: number; end: number }> = [];
-  const gapIndices: number[] = [];
-
-  for (const gap of gaps) {
-    const gapText = fullText.slice(gap.start, gap.end);
-    const sentences = splitGapIntoSentences(gapText);
-    let gapCursor = gap.start;
-
-    for (const sent of sentences) {
-      const found = findSentenceInText(fullText, sent, gapCursor);
-      if (found) {
-        gapPositions.push({ idx: nextIdx, start: found[0], end: found[1] });
-        gapIndices.push(nextIdx);
-        nextIdx++;
-        gapCursor = found[1];
-      }
-    }
-  }
-
-  // Phase 4: wrap text slices in-place without mutating surrounding elements
-  const gapSet = new Set(gapIndices);
-  const allSpans = [...positions, ...gapPositions]
-    .sort((a, b) => a.start - b.start)
-    .map((item) => ({
-      ...item,
-      className: gapSet.has(item.idx) ? `${SENTENCE_CLASS} ${GAP_CLASS}` : SENTENCE_CLASS,
-    }));
-
-  applyTextSliceWraps(indexedNodes, allSpans);
-
-  return { matchedCount: positions.length, gapIndices };
+function showOriginal(pair: string, idx: string, name: string): void {
+  if (!canHighlight()) return;
+  const list = ranges.get(pair)?.get(idx);
+  if (list?.length) CSS.highlights.set(name, new Highlight(...list));
 }
-
-// ---------------------------------------------------------------------------
-// Wrap translation block sentences
-// ---------------------------------------------------------------------------
-
-function wrapTranslationSentences(
-  el: HTMLElement,
-  alignment: SentenceAlignment[],
-  fullTranslation: string,
-  gapIndices: number[],
-): void {
-  const fragment = document.createDocumentFragment();
-  let hasContent = false;
-
-  for (let i = 0; i < alignment.length; i++) {
-    const translated = alignment[i].translated?.trim();
-    if (!translated) continue;
-    appendSentenceSpan(fragment, translated, i, SENTENCE_CLASS);
-    hasContent = true;
-  }
-
-  if (gapIndices.length > 0 && fullTranslation) {
-    const alignedText = alignment.map((a) => normalizeWS(a.translated ?? "")).join(" ");
-    const fullNorm = normalizeWS(fullTranslation);
-
-    let remainingTranslation = "";
-    if (fullNorm.length > alignedText.length) {
-      const lastAligned = alignment[alignment.length - 1]?.translated?.trim();
-      if (lastAligned) {
-        const lastIdx = fullTranslation.lastIndexOf(lastAligned);
-        if (lastIdx !== -1) {
-          remainingTranslation = fullTranslation.slice(lastIdx + lastAligned.length).trim();
-        }
-      }
-    }
-
-    if (remainingTranslation) {
-      const remSentences = splitGapIntoSentences(remainingTranslation);
-      for (let g = 0; g < gapIndices.length && g < remSentences.length; g++) {
-        appendSentenceSpan(fragment, remSentences[g], gapIndices[g], `${SENTENCE_CLASS} ${GAP_CLASS}`);
-        hasContent = true;
-      }
-    }
-  }
-
-  if (hasContent) {
-    el.replaceChildren(fragment);
-  }
-}
-
-function appendSentenceSpan(
-  fragment: DocumentFragment,
-  text: string,
-  idx: number,
-  className: string,
-): void {
-  if (fragment.childNodes.length > 0) {
-    fragment.append(document.createTextNode(" "));
-  }
-  const span = document.createElement("span");
-  span.className = className;
-  span.setAttribute("data-sentence-idx", String(idx));
-  span.textContent = text;
-  fragment.append(span);
-}
-
-// ---------------------------------------------------------------------------
-// Public API
-// ---------------------------------------------------------------------------
 
 export function wrapSentences(
   originalEl: HTMLElement,
   translationEl: HTMLElement,
   alignment: SentenceAlignment[],
-  fullTranslation?: string,
+  fullTranslation = translationEl.textContent ?? "",
 ): void {
+  translationEl.textContent = fullTranslation;
   if (!alignment.length) return;
-
-  const pairId =
-    originalEl.getAttribute("data-paperlens-id") ??
-    `pair-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-  originalEl.setAttribute("data-paperlens-pair", pairId);
-  translationEl.setAttribute("data-paperlens-pair", pairId);
-
-  const { matchedCount, gapIndices } = wrapOriginalSentences(originalEl, alignment);
-  if (matchedCount > 0) {
-    wrapTranslationSentences(
-      translationEl,
-      alignment,
-      fullTranslation ?? translationEl.textContent ?? "",
-      gapIndices,
-    );
+  const {nodes, fullText} = collectHighlightableTextNodes(originalEl);
+  const pair = originalEl.getAttribute("data-paperlens-id") ?? "pair-" + Math.random().toString(36).slice(2);
+  const spans: Array<{idx: number; start: number; end: number; className: string}> = [];
+  const fragment = document.createDocumentFragment();
+  let from = 0;
+  let to = 0;
+  for (const [idx, item] of alignment.entries()) {
+    if (typeof item?.original !== "string" || typeof item.translated !== "string") continue;
+    const original = findSentenceInText(fullText, item.original, from);
+    const translated = findSentenceInText(fullTranslation, item.translated, to);
+    if (!original || !translated) continue;
+    // Never reconstruct the paragraph from the model's optional alignment.
+    // Keep every unmatched prefix, gap, punctuation mark and suffix verbatim.
+    fragment.append(document.createTextNode(fullTranslation.slice(to, translated[0])));
+    const span = document.createElement("span");
+    span.className = SENTENCE_CLASS;
+    span.setAttribute("data-sentence-idx", String(idx));
+    span.textContent = fullTranslation.slice(translated[0], translated[1]);
+    fragment.append(span);
+    spans.push({idx, start: original[0], end: original[1], className: SENTENCE_CLASS});
+    from = original[1];
+    to = translated[1];
   }
+  if (!spans.length) return;
+  fragment.append(document.createTextNode(fullTranslation.slice(to)));
+  translationEl.replaceChildren(fragment);
+  originalEl.setAttribute("data-paperlens-pair", pair);
+  translationEl.setAttribute("data-paperlens-pair", pair);
+  if (!canHighlight()) {
+    applyTextSliceWraps(nodes, spans);
+    return;
+  }
+  const indexed = new Map<string, Range[]>();
+  for (const {idx, start, end} of spans) {
+    const pieces: Range[] = [];
+    for (const part of nodes) {
+      if (part.start >= end) break;
+      if (part.end <= start) continue;
+      const range = document.createRange();
+      range.setStart(part.node, Math.max(0, start - part.start));
+      range.setEnd(part.node, Math.min(end, part.end) - part.start);
+      pieces.push(range);
+    }
+    indexed.set(String(idx), pieces);
+  }
+  ranges.set(pair, indexed);
 }
 
 // ---------------------------------------------------------------------------
@@ -428,6 +275,7 @@ export function enableCrossHighlight(): void {
   delegationInstalled = true;
 
   document.addEventListener("mouseover", onMouseOver, true);
+  if (canHighlight()) document.addEventListener("mousemove", onMouseOver, true);
   document.addEventListener("mouseout", onMouseOut, true);
   document.addEventListener("click", onDocumentClick, true);
   document.addEventListener("keydown", onKeyDown, true);
@@ -436,7 +284,25 @@ export function enableCrossHighlight(): void {
 function getSentenceSpan(e: Event): HTMLElement | null {
   const el = e.target as HTMLElement;
   if (!el?.closest) return null;
-  return el.closest(`.${SENTENCE_CLASS}`) as HTMLElement | null;
+  const span = el.closest<HTMLElement>("." + SENTENCE_CLASS);
+  if (span || !canHighlight() || !(e instanceof MouseEvent)) return span;
+  const pairId = el.closest("[data-paperlens-pair]")?.getAttribute("data-paperlens-pair");
+  const indexed = pairId && ranges.get(pairId);
+  if (!indexed || !pairId) return null;
+  const caret = document.caretPositionFromPoint?.(e.clientX, e.clientY);
+  const fallback = caret ? null : document.caretRangeFromPoint?.(e.clientX, e.clientY);
+  const node = caret?.offsetNode ?? fallback?.startContainer;
+  const offset = caret?.offset ?? fallback?.startOffset;
+  if (!node || offset === undefined) return null;
+  for (const [idx, pieces] of indexed) {
+    if (pieces.some(range => range.isPointInRange(node, offset) &&
+        [...range.getClientRects()].some(r => e.clientX >= r.left && e.clientX <= r.right &&
+          e.clientY >= r.top && e.clientY <= r.bottom))) {
+      return document.querySelector<HTMLElement>('.paperlens-translation[data-paperlens-pair="' +
+        CSS.escape(pairId) + '"] [data-sentence-idx="' + idx + '"]');
+    }
+  }
+  return null;
 }
 
 let activePairId: string | null = null;
@@ -452,7 +318,7 @@ function querySentencePair(pairId: string, idx: string): NodeListOf<Element> {
 
 function onMouseOver(e: Event): void {
   const span = getSentenceSpan(e);
-  if (!span) return;
+  if (!span) { clearActive(); return; }
 
   const idx = span.getAttribute("data-sentence-idx");
   if (idx === null) return;
@@ -469,13 +335,14 @@ function onMouseOver(e: Event): void {
 
   activePairId = pairId;
   activeIdx = idx;
+  showOriginal(pairId, idx, HIGHLIGHT_CLASS);
 
   querySentencePair(pairId, idx).forEach((el) => el.classList.add(HIGHLIGHT_CLASS));
 }
 
 function onMouseOut(e: Event): void {
   const span = getSentenceSpan(e);
-  if (!span) return;
+  if (!span) { clearActive(); return; }
 
   const me = e as MouseEvent;
   const related = me.relatedTarget as Node | null;
@@ -498,7 +365,7 @@ function onDocumentClick(e: Event): void {
   if (!target?.closest) return;
 
   // Never intercept interactive publisher controls like citation links or buttons.
-  if (target.closest("a, button, input, select, textarea")) return;
+  if (target.closest("a, button, input, select, textarea, #paperlens-token-widget")) return;
 
   // Keep current pin intact while the user clicks a text selection rather than toggling.
   const selectionText = typeof window !== "undefined" ? window.getSelection?.()?.toString()?.trim() : "";
@@ -519,7 +386,26 @@ function onDocumentClick(e: Event): void {
     return;
   }
 
+  pinSentence(pairId, idx);
+}
+
+export function navigateSentence(step: -1 | 1): string {
+  const sentences = [...document.querySelectorAll<HTMLElement>(
+    ".paperlens-translation:not(.paperlens-hidden) .paperlens-sentence[data-sentence-idx]")];
+  if (!sentences.length) return "연결된 문장이 없습니다.";
+  const current = sentences.findIndex(node => node.classList.contains(PINNED_CLASS));
+  const index = current < 0 ? (step === 1 ? 0 : sentences.length - 1)
+    : (current + step + sentences.length) % sentences.length;
+  const sentence = sentences[index];
+  const pair = sentence.closest("[data-paperlens-pair]")?.getAttribute("data-paperlens-pair");
+  if (pair) pinSentence(pair, sentence.getAttribute("data-sentence-idx")!);
+  sentence.scrollIntoView?.({block: "center", behavior: "instant"});
+  return (index + 1) + " / " + sentences.length + " 문장";
+}
+
+function pinSentence(pairId: string, idx: string): void {
   clearPinned();
+  showOriginal(pairId, idx, PINNED_CLASS);
   pinnedPairId = pairId;
   pinnedIdx = idx;
   querySentencePair(pairId, idx).forEach((el) => el.classList.add(PINNED_CLASS));
@@ -537,6 +423,7 @@ function clearActive(): void {
 
   querySentencePair(activePairId, activeIdx).forEach((el) => el.classList.remove(HIGHLIGHT_CLASS));
 
+  if (canHighlight()) CSS.highlights.delete(HIGHLIGHT_CLASS);
   activePairId = null;
   activeIdx = null;
 }
@@ -546,6 +433,7 @@ function clearPinned(): void {
 
   querySentencePair(pinnedPairId, pinnedIdx).forEach((el) => el.classList.remove(PINNED_CLASS));
 
+  if (canHighlight()) CSS.highlights.delete(PINNED_CLASS);
   pinnedPairId = null;
   pinnedIdx = null;
 }
@@ -586,10 +474,12 @@ export function unwrapSentenceSpansWithin(root: ParentNode): void {
     parent.normalize();
   });
   elementsWithin(root, "[data-paperlens-pair]").forEach((el) => {
+    ranges.delete(el.getAttribute("data-paperlens-pair")!);
     el.removeAttribute("data-paperlens-pair");
   });
 }
 
 export function unwrapSentenceSpans(): void {
+  ranges.clear();
   unwrapSentenceSpansWithin(document);
 }

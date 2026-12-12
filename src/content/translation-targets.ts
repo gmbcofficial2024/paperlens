@@ -1,6 +1,7 @@
 import {
   CAPTION_SELECTOR,
   computeElementLinkDensity,
+  isEditor,
   isCodeBlockElement,
   isFigureChromeElement,
   isStandaloneMathElement,
@@ -11,7 +12,7 @@ import {
   type ReadingDocument,
   type ReadingDocumentOptions,
 } from "./reading-document";
-import { extractParagraphText, isSourceHidden } from "./text-extraction";
+import { extractParagraphText, isSourceHidden, translationEnabled } from "./text-extraction";
 
 const INLINE_ONLY_TAGS = new Set([
   "SPAN", "A", "EM", "STRONG", "B", "I", "SMALL", "TIME", "SUP", "SUB",
@@ -142,7 +143,7 @@ export function isTranslatableProseText(text: string): boolean {
 }
 
 export function isTranslatableAnchor(element: HTMLElement): boolean {
-  if (!element.isConnected || isSourceHidden(element)) return false;
+  if (!element.isConnected || isEditor(element) || !translationEnabled(element) || isSourceHidden(element)) return false;
   if (INLINE_ONLY_TAGS.has(element.tagName)) return false;
   if (isStandaloneMathElement(element) || isCodeBlockElement(element) || isFigureChromeElement(element)) {
     return false;
@@ -154,7 +155,12 @@ export function isTranslatableAnchor(element: HTMLElement): boolean {
   if (isHorizontalOrNavListItem(element)) return false;
 
   const text = extractParagraphText(element);
-  if (!isTranslatableProseText(text)) return false;
+  if (!isTranslatableProseText(text)) {
+    // Short answers are meaningful within prose, even with just one word.
+    if (element.tagName !== "P" || !element.closest("article, main, .c-article-body, [itemprop='articleBody']") ||
+        !/^[“"‘']?[A-Za-z][A-Za-z ’',-]{0,14}[.!?…][”"’']?$/.test(text) ||
+        ARTICLE_BADGE_OR_CONTROL_RE.test(text) || BARE_REFERENCE_LABEL_RE.test(text)) return false;
+  }
 
   // Reject single-item link-only UI controls/chips/badges (not prose sentences).
   const linkDensity = computeElementLinkDensity(element);

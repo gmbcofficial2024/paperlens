@@ -5,9 +5,27 @@ export interface Section {
   paragraphs: HTMLElement[];
 }
 
+export const EDITOR_SELECTOR = [
+  "[contenteditable='']", "[contenteditable='true' i]", "[contenteditable='plaintext-only' i]",
+  "[role='textbox']", "[role='searchbox']",
+].join(",");
+
+export function isEditor(element: Element): boolean {
+  return (element as HTMLElement).isContentEditable === true ||
+    element.ownerDocument?.designMode === "on" || Boolean(element.closest(EDITOR_SELECTOR));
+}
+
 // Unconditional UI exclusions shared by collection, reconciliation, and serialization.
 // Header/footer landmarks need article ownership and are classified separately.
 export const SOURCE_UI_SELECTOR = [
+  EDITOR_SELECTOR,
+  ".c-article-social-list", ".c-article-latest-content__container", ".c-latest-content",
+  ".js-jobs-career-wrapper", ".c-article-subjects", ".recommended.pull", ".c-article-extras-additional-links",
+  ".AnnouncementCard", ".figure-inline-download", ".article-tabs", ".signposts", ".date-doi",
+  ".devsite-banner", "devsite-toc", "devsite-content-footer", "devsite-thumb-rating",
+  ".hds-topic-cards", ".hds-topic-card", ".hds-topic-card-heading", ".hds-article-hero-header .label",
+  ".usa-article__scroll", ".featured-link-list-row", ".hds-credits",
+  ".article-meta-item", ".article-tags", ".cnd-extra-left-wysiwyg", ".cnd-extra-right-wysiwyg",
   "nav", "form", "button", "dialog", "menu",
   "input", "select", "option", "textarea", "fieldset", "label[for]", "progress", "meter",
   "[role='navigation']", "[role='dialog']", "[role='alertdialog']", "[role='button']",
@@ -22,7 +40,7 @@ export const SOURCE_UI_SELECTOR = [
   ".recommended-articles", ".RelatedArticles", ".collateral", ".embedded-form",
   ".breadcrumb", ".breadcrumbs", "[aria-label='Breadcrumb']", "[aria-label='breadcrumb']",
   ".pagination", ".pager", ".table-of-contents", ".toc", "#toc", ".sticky-table-of-contents",
-  ".article-nav", ".article-navigation", ".section-nav",
+  ".article-nav", ".article-navigation", ".section-nav", "ul.nav-page", "ul.nav-secondary",
   ".share-links", ".social-share", ".article-tools", ".article-actions",
   ".citation-tools", ".download-links", ".pdf-download",
   ".author-info", ".author-group", ".AuthorGroups", ".contrib-group", ".affiliations",
@@ -71,7 +89,7 @@ export const ANCILLARY_SELECTOR = [
 ].join(",");
 
 export const CAPTION_SELECTOR = [
-  "figcaption", "caption", ".fig-caption", ".figure-caption", ".figure__caption",
+  "figcaption", "caption", ".supplementary-material > .preSiDOI", ".fig-caption", ".figure-caption", ".figure__caption",
   ".figcaption", ".NLM_caption", ".ltx_caption", ".graphic_title", ".caption", ".captions",
   ".c-article-section__figure-description", ".c-article-section__figure-caption",
   ".figure-description", ".fig-desc", ".figure-caption-text",
@@ -107,7 +125,7 @@ export const ANCILLARY_HEADING_RE = new RegExp(
     "(?:rights|reprints) and permissions|copyright|license|" +
     "about this article|article information|publication history|peer review(?: information)?|" +
     "cite this article|how to cite|citation|" +
-    "publisher(?:'s)? note|" +
+    "publisher(?:['’]s)? note|generative AI statement|" +
     "keywords|subject terms|subjects|index terms|" +
     "related articles|recommended articles|similar content|cited by|citing articles|article metrics|metrics" +
   ")$",

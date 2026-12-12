@@ -918,6 +918,9 @@ test("clicking retry reuses every source ID and block while opening a fresh Port
     await togglePromise;
     retryButtons()[0].dispatchEvent(new Event("click", { bubbles: true }));
     await waitFor(() => secondPort.postedMessages.length === 1, "the manual retry request");
+    assert.equal(harness.session.getStatus().inProgress, true);
+    await harness.session.refresh();
+    assert.equal(secondPort.disconnected, false, "a DOM refresh must not invalidate an active retry");
 
     assert.deepEqual(
       sources.map((source) => source.getAttribute("data-paperlens-id")),
@@ -929,7 +932,7 @@ test("clicking retry reuses every source ID and block while opening a fresh Port
       assert.strictEqual(sources[index].nextElementSibling, block);
       assert.equal(block.classList.contains("paperlens-skeleton"), true);
       assert.equal(block.classList.contains("paperlens-error"), false);
-      assert.equal(block.textContent, "Translating...");
+      assert.equal(block.textContent, "번역 중...");
     });
     assert.equal(harness.runtime.connectCalls.length, 2);
     assert.deepEqual(secondPort.postedMessages[0], firstPort.postedMessages[0]);
@@ -980,7 +983,7 @@ test("an unexpected disconnect settles every skeleton as interrupted with one re
   }
 });
 
-test("a short section result finalizes returned paragraphs and marks every unmatched tail missing", async () => {
+test("an unidentifiable short batch retries in isolation without assigning by position", async () => {
   const settings = { ...testSettings(), cacheEnabled: false };
   const harness = createHarness(
     articleHtml([FIRST_TEXT, SECOND_TEXT, THIRD_TEXT]),
@@ -988,6 +991,7 @@ test("a short section result finalizes returned paragraphs and marks every unmat
     { settings },
   );
   const port = harness.runtime.queuePort();
+  const retries = Array.from({length: 3}, () => harness.runtime.queuePort());
   const togglePromise = harness.session.toggle();
 
   try {
@@ -997,14 +1001,15 @@ test("a short section result finalizes returned paragraphs and marks every unmat
       paragraphs: [{ translation: "only returned translation", alignment: [] }],
       usage: { inputTokens: 10, outputTokens: 3 },
     });
+    for (let i = 0; i < 3; i++) {
+      const single = retries[i];
+      await waitFor(() => single.postedMessages.length === 1, "isolated paragraph retry");
+      assert.deepEqual((single.postedMessages[0] as {paragraphTexts:string[]}).paragraphTexts, [[FIRST_TEXT, SECOND_TEXT, THIRD_TEXT][i]]);
+      single.emitMessage({type:"stream-section-done", paragraphs:[{translation:"verified " + i,alignment:[]}]});
+    }
     await togglePromise;
-
     const blocks = translationBlocks();
-    assert.equal(blocks[0].textContent, "only returned translation");
-    assert.deepEqual(blockErrors().slice(1), [
-      "[Error: Translation missing for this paragraph]",
-      "[Error: Translation missing for this paragraph]",
-    ]);
+    assert.deepEqual(blocks.map(b=>b.textContent), ["verified 0","verified 1","verified 2"]);
     blocks.forEach((block) => {
       assert.equal(block.classList.contains("paperlens-skeleton"), false);
     });

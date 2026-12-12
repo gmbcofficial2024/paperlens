@@ -15,7 +15,7 @@ export type RuntimeRequest =
   | { type: "toggle-translate" };
 
 type SuccessResponses = {
-  "settings/get": { ok: true; settings: ExtensionSettings };
+  "settings/get": { ok: true; settings: ExtensionSettings; hasKey?: boolean };
   "settings/update": { ok: true; settings: ExtensionSettings };
   "translate/paragraph": { ok: true; result: TranslationResult };
   "summary/generate": { ok: true; result: SummaryResult };

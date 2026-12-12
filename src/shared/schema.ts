@@ -24,6 +24,10 @@ import {
   type FontFamilyPreset,
 } from "./typography";
 
+// Extension pages and the service worker run under Manifest V3 CSP.
+// Disable dynamic compilation before constructing the validation schemas.
+z.config({jitless: true});
+
 const GEMINI_MODEL_MIGRATIONS: Record<string, string> = {
   "gemini-4-argon": "gemini-4-carbon",
 };

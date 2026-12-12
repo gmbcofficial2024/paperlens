@@ -2,8 +2,9 @@ import type { CacheEntry, CacheIndex } from "./types";
 
 const CACHE_PREFIX = "paperlens_cache_";
 const INDEX_KEY = "paperlens_cache_index";
-const MAX_CACHE_BYTES = 10 * 1024 * 1024; // 10 MB
-const EVICT_TARGET_BYTES = 8 * 1024 * 1024; // 8 MB
+// Leave room for settings and index growth in the shared local quota.
+const RESERVE = 512 * 1024;
+const TARGET = 8 * 1024 * 1024;
 
 // Simple async mutex for cache operations
 let cacheLock: Promise<void> = Promise.resolve();
@@ -58,35 +59,39 @@ export async function putCached(entry: CacheEntry): Promise<void> {
   return withCacheLock(async () => {
     const key = CACHE_PREFIX + entry.hash;
     entry.timestamp = Date.now();
-    entry.size = new TextEncoder().encode(JSON.stringify(entry)).byteLength;
-
-    await chrome.storage.local.set({ [key]: entry });
-
+    const store = chrome.storage.local;
+    entry.size = new TextEncoder().encode(JSON.stringify(entry)).byteLength + key.length + 16;
+    const limit = Math.min(TARGET, (store.QUOTA_BYTES || 10 * 1024 * 1024) - RESERVE);
+    if (entry.size > limit) throw new Error("Translation exceeds the cache budget.");
     const index = await getIndex();
-    const existing = index.entries.findIndex((e) => e.hash === entry.hash);
-    if (existing >= 0) {
-      index.entries[existing] = { hash: entry.hash, timestamp: entry.timestamp, size: entry.size };
-    } else {
-      index.entries.push({ hash: entry.hash, timestamp: entry.timestamp, size: entry.size });
+    const prior = index.entries.find(e => e.hash === entry.hash);
+    const remaining = index.entries.filter(e => e.hash !== entry.hash).sort((a, b) => a.timestamp - b.timestamp);
+    const bytes = await store.getBytesInUse(null);
+    const replaced = prior ? await store.getBytesInUse(key) : 0;
+    let projected = bytes - replaced + entry.size + 256;
+    const remove: string[] = [];
+    while (projected > limit && remaining.length) {
+      const oldest = remaining.shift()!;
+      remove.push(CACHE_PREFIX + oldest.hash);
+      projected -= oldest.size;
     }
-
-    // Evict if over limit
-    const totalSize = index.entries.reduce((sum, e) => sum + e.size, 0);
-    if (totalSize > MAX_CACHE_BYTES) {
-      index.entries.sort((a, b) => a.timestamp - b.timestamp);
-      const keysToRemove: string[] = [];
-      let running = totalSize;
-      while (running > EVICT_TARGET_BYTES && index.entries.length > 0) {
-        const evicted = index.entries.shift()!;
-        keysToRemove.push(CACHE_PREFIX + evicted.hash);
-        running -= evicted.size;
-      }
-      if (keysToRemove.length > 0) {
-        await chrome.storage.local.remove(keysToRemove);
-      }
+    if (remove.length) {
+      await store.remove(remove);
+      await setIndex({ entries: prior ? [...remaining, prior] : remaining });
     }
-
-    await setIndex(index);
+    const save = () => store.set({
+      [key]: entry,
+      [INDEX_KEY]: {entries: [...remaining, {hash: entry.hash, timestamp: entry.timestamp, size: entry.size}]},
+    });
+    try {
+      await save();
+    } catch (error) {
+      if (!/quota/i.test(String(error)) || !remaining.length) throw error;
+      // An older index may underestimate bytes or another writer may have raced.
+      await store.remove(CACHE_PREFIX + remaining.shift()!.hash);
+      await setIndex({ entries: prior ? [...remaining, prior] : remaining });
+      await save();
+    }
   });
 }
 

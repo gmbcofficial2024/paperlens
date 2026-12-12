@@ -7,7 +7,11 @@ npm ci
 npm run typecheck
 npm test
 npm run package:share
+npx playwright install chromium --no-shell
+npm run test:browser
 ```
+
+The browser suite loads the packaged extension in a temporary profile and intercepts the model requests with synthetic responses. It needs no API credentials. Run the packaging step again after source changes.
 
 For a reading/extraction bug, include the public page URL, PaperLens version, browser version, the expected passage or section, and the source-scope notice. Explain whether the missing text is visible in the loaded page. Prefer minimal constructed HTML fixtures over copying an entire copyrighted or private article.
 

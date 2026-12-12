@@ -1,3 +1,4 @@
+import { navigateSentence } from "./highlight";
 import type { ExtensionSettings, TokenUsage } from "../shared/types";
 import {
   FONT_FAMILY_PRESETS,
@@ -12,6 +13,7 @@ export type { FontScale };
 
 export interface WidgetCallbacks {
   onStop?: () => void;
+  onResume?: () => void;
   onReadingModeChange?: (mode: ReadingMode) => void;
   onSummary?: () => void;
 }
@@ -31,6 +33,7 @@ let progressTotal = 0;
 let minimized = false;
 let isRunning = false;
 let isStopped = false;
+let failed = 0;
 let readingMode: ReadingMode = "bilingual";
 let fontScale: FontScale = "md";
 let hasSummary = false;
@@ -147,17 +150,12 @@ const styles = `
     font-variant-numeric: tabular-nums;
   }
   .progress-bar {
-    height: 5px;
-    background: rgba(35, 129, 76, 0.12);
-    border-radius: 999px;
-    margin: 7px 0 9px;
-    overflow: hidden;
-  }
-  .progress-fill {
-    height: 100%;
-    background: linear-gradient(90deg, #23814c, #6ca884);
-    border-radius: inherit;
-    transition: width 0.25s ease;
+    display: block;
+    width: 100%;
+    height: 6px;
+    margin: 8px 0 12px;
+    border: none;
+    accent-color: #176647;
   }
   .toolbar {
     display: flex;
@@ -234,7 +232,18 @@ const styles = `
     background: #feeceb;
     border-color: #b42318;
   }
+  .widget { box-sizing: border-box; width: 282px; min-width: 0; max-width: calc(100vw - 24px); right: 12px; bottom: 12px; }
+  .widget.minimized { width: auto; }
+  .toolbar-row { flex-wrap: wrap; }
+  .controls button, .seg button, .action-btn { min-height: 28px; min-width: 28px; font-size: 12px; }
+  .seg button.active { background: #176647; }
+  button:focus-visible { outline: 2px solid #176647; outline-offset: 2px; }
+  .sentence-nav { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .sentence-nav .action-btn { flex: 0 0 auto; padding: 4px 7px; }
+  .sentence-info { text-align: center; font-size: 11px; }
   .hidden { display: none !important; }
+  @media (prefers-reduced-motion: reduce) { .widget .mark, .widget button { animation: none; transition: none; } }
+  @media (max-height: 330px) { .widget { max-height: calc(100vh - 24px); overflow-y: auto; } }
 `;
 
 const toastStyles = `
@@ -275,6 +284,7 @@ function applyDocumentDisplayAttributes(): void {
   }
   if (fontScale === "md") {
     root.removeAttribute("data-paperlens-font-scale");
+  root.removeAttribute("data-paperlens-inherit-font");
   } else {
     root.setAttribute("data-paperlens-font-scale", fontScale);
   }
@@ -298,6 +308,7 @@ export function applyReadingTypography(
       ? (settings.fontFamily as FontFamilyPreset)
       : undefined;
     const cssFont = resolveFontFamilyCss(preset, settings.customFontFamily);
+    root.toggleAttribute("data-paperlens-inherit-font", cssFont === "inherit");
     if (cssFont) {
       root.style.setProperty("--pl-font-family", cssFont);
     } else {
@@ -308,12 +319,12 @@ export function applyReadingTypography(
 }
 
 function statusSubtitleText(): string {
-  if (isRunning) return "Translating...";
-  if (isStopped) return "Stopped";
-  if (readingMode === "source") return "Original only";
-  if (readingMode === "focus") return "Focus mode";
-  if (progressTotal > 0 && progressDone >= progressTotal) return "Reading HUD";
-  return "Reading HUD";
+  if (isRunning) return "번역 중";
+  if (isStopped) return "번역 중단됨";
+  if (failed) return failed + "개 문단 다시 확인";
+  if (readingMode === "source") return "원문 보기";
+  if (readingMode === "focus") return "번역 집중";
+  return "나란히 읽기";
 }
 
 function render(): void {
@@ -325,6 +336,10 @@ function render(): void {
   const subtitleEl = shadow.querySelector(".subtitle");
   if (subtitleEl) subtitleEl.textContent = statusSubtitleText();
 
+  const minimize = shadow.querySelector(".minimize-btn");
+  minimize?.setAttribute("aria-expanded", String(!minimized));
+  minimize?.setAttribute("aria-label", minimized ? "읽기 도구 펼치기" : "읽기 도구 접기");
+  if (minimize) minimize.textContent = minimized ? "+" : "-";
   if (minimized) {
     widget.classList.add("minimized");
     return;
@@ -334,7 +349,8 @@ function render(): void {
   const inputEl = shadow.querySelector(".input-tokens");
   const outputEl = shadow.querySelector(".output-tokens");
   const progressEl = shadow.querySelector(".progress-text");
-  const fillEl = shadow.querySelector<HTMLElement>(".progress-fill");
+  const fillEl = shadow.querySelector<HTMLProgressElement>("progress");
+  shadow.querySelector(".resume-btn")?.classList.toggle("hidden", !isStopped || !callbacks.onResume);
   const stopBtn = shadow.querySelector<HTMLButtonElement>(".stop-btn");
   const summaryBtn = shadow.querySelector<HTMLButtonElement>(".summary-btn");
 
@@ -342,7 +358,8 @@ function render(): void {
   if (outputEl) outputEl.textContent = totalOutput.toLocaleString();
   if (progressEl) progressEl.textContent = `${progressDone} / ${progressTotal}`;
   if (fillEl) {
-    fillEl.style.width = progressTotal > 0 ? `${Math.min(100, (progressDone / progressTotal) * 100)}%` : "0%";
+    fillEl.max = Math.max(1, progressTotal);
+    fillEl.value = progressDone;
   }
   if (stopBtn) {
     stopBtn.classList.toggle("hidden", !isRunning || !callbacks.onStop);
@@ -354,9 +371,12 @@ function render(): void {
 
   shadow.querySelectorAll<HTMLButtonElement>("[data-mode]").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.mode === readingMode);
+    btn.setAttribute("aria-pressed", String(btn.dataset.mode === readingMode));
   });
   shadow.querySelectorAll<HTMLButtonElement>("[data-scale]").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.scale === fontScale);
+    btn.setAttribute("aria-pressed", String(btn.dataset.scale === fontScale));
+    btn.setAttribute("aria-label", "글자 크기 " + btn.title);
   });
 }
 
@@ -365,7 +385,8 @@ export function configureWidget(nextCallbacks: WidgetCallbacks): void {
   render();
 }
 
-export function setWidgetRunning(running: boolean, stopped = false): void {
+export function setWidgetRunning(running: boolean, stopped = false, errors = 0): void {
+  failed = errors;
   isRunning = running;
   isStopped = !running && stopped;
   render();
@@ -399,6 +420,7 @@ export function showPageToast(message: string, tone: "info" | "error" = "info", 
 
   const host = document.createElement("div");
   host.id = TOAST_ID;
+  host.lang = "ko";
   host.setAttribute("data-paperlens-ui", "toast");
   host.style.all = "initial";
   const toastShadow = host.attachShadow({ mode: "open" });
@@ -442,56 +464,62 @@ export function showWidget(): void {
 
   hostEl = document.createElement("div");
   hostEl.id = WIDGET_ID;
+  hostEl.lang = "ko";
+  hostEl.setAttribute("translate", "no");
   hostEl.setAttribute("data-paperlens-ui", "hud");
   hostEl.style.all = "initial";
   shadow = hostEl.attachShadow({ mode: "open" });
 
   shadow.innerHTML = `
     <style>${styles}</style>
-    <div class="widget">
+    <div class="widget" role="region" aria-label="PaperLens 읽기 도구">
       <div class="header">
         <div class="brand">
           <span class="mark"></span>
           <span>
             <span class="title">PaperLens</span>
-            <span class="subtitle">Reading HUD</span>
+            <span class="subtitle" role="status">나란히 읽기</span>
           </span>
         </div>
         <div class="controls">
-          <button type="button" class="minimize-btn" title="Minimize" aria-label="Minimize">-</button>
-          <button type="button" class="close-btn" title="Close" aria-label="Close">x</button>
+          <button type="button" class="minimize-btn" title="접기 또는 펼치기" aria-label="읽기 도구 접기">-</button>
+          <button type="button" class="close-btn" title="닫기" aria-label="읽기 도구 닫기">x</button>
         </div>
       </div>
       <div class="details">
         <div class="row">
-          <span class="label">Input tokens</span>
+          <span class="label">입력 토큰</span>
           <span class="value input-tokens">0</span>
         </div>
         <div class="row">
-          <span class="label">Output tokens</span>
+          <span class="label">출력 토큰</span>
           <span class="value output-tokens">0</span>
         </div>
         <div class="row">
-          <span class="label">Progress</span>
+          <span class="label">처리한 묶음</span>
           <span class="value progress-text">0 / 0</span>
         </div>
-        <div class="progress-bar">
-          <div class="progress-fill" style="width: 0%"></div>
-        </div>
+        <progress class="progress-bar" aria-label="처리한 번역 묶음" value="0" max="1"></progress>
         <div class="toolbar">
           <div class="toolbar-row">
-            <div class="seg" role="group" aria-label="Reading mode">
+            <div class="seg" role="group" aria-label="읽기 모드">
               <button type="button" data-mode="bilingual" class="active" title="원문과 번역 함께 보기">병렬</button>
               <button type="button" data-mode="focus" title="원문을 흐리게 하여 번역에 집중">집중</button>
               <button type="button" data-mode="source" title="번역 숨기기">원문</button>
             </div>
-            <div class="seg" role="group" aria-label="Font size">
+            <div class="seg" role="group" aria-label="글자 크기">
               <button type="button" data-scale="sm" title="작게">A-</button>
               <button type="button" data-scale="md" class="active" title="보통">A</button>
               <button type="button" data-scale="lg" title="크게">A+</button>
             </div>
           </div>
+          <div class="sentence-nav">
+            <button type="button" class="action-btn prev-sentence">이전 문장</button>
+            <span class="sentence-info" role="status">문장 대조</span>
+            <button type="button" class="action-btn next-sentence">다음 문장</button>
+          </div>
           <div class="action-row">
+            <button type="button" class="action-btn resume-btn hidden">번역 재개</button>
             <button type="button" class="action-btn stop-btn hidden">번역 중단</button>
             <button type="button" class="action-btn summary-btn hidden">논문 요약</button>
           </div>
@@ -537,6 +565,13 @@ export function showWidget(): void {
     });
   });
 
+  for (const step of [-1, 1] as const) {
+    shadow.querySelector(step === 1 ? ".next-sentence" : ".prev-sentence")?.addEventListener("click", () => {
+      const status = shadow?.querySelector(".sentence-info");
+      if (status) status.textContent = navigateSentence(step);
+    });
+  }
+  shadow.querySelector(".resume-btn")?.addEventListener("click", () => callbacks.onResume?.());
   shadow.querySelector(".stop-btn")?.addEventListener("click", (e) => {
     e.stopPropagation();
     callbacks.onStop?.();
@@ -588,6 +623,7 @@ export function resetCounters(): void {
   minimized = false;
   isRunning = false;
   isStopped = false;
+  failed = 0;
   readingMode = "bilingual";
   fontScale = "md";
   hasSummary = false;

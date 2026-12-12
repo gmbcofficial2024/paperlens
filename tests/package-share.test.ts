@@ -78,6 +78,10 @@ test("share package delivers a ready unpacked extension without source or workst
     assert.deepEqual(await listFiles(path.join(outputDir, folderName)), requiredFiles.sort());
     assert.equal(await readFile(path.join(outputDir, "private.env"), "utf8"), "API_KEY=private-test-only-key");
     assert.deepEqual(entries.get(`${folderName}/LICENSE`), await readFile(path.join(repoRoot, "LICENSE")));
+    assert.deepEqual(entries.get(`${folderName}/licenses/Zod-LICENSE.txt`),
+      await readFile(path.join(repoRoot, "node_modules/zod/LICENSE")));
+    const zodVersion = JSON.parse(await readFile(path.join(repoRoot, "node_modules/zod/package.json"), "utf8")).version;
+    assert.ok(entries.get(`${folderName}/THIRD_PARTY_NOTICES.md`)!.toString("utf8").includes("Zod " + zodVersion));
     const checksums = new Map<string, string>();
     for (const line of (await readFile(path.join(outputDir, "SHA256SUMS"), "utf8")).trim().split(/\r?\n/)) {
       const match = /^([a-f0-9]{64}) {2}([^\\/]+)$/.exec(line);

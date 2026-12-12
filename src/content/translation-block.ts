@@ -44,7 +44,9 @@ export function createTranslationBlock(paragraphEl: HTMLElement, paragraphId: st
     : `${BLOCK_CLASS} ${SKELETON_CLASS}`;
   block.setAttribute("data-paperlens-block", paragraphId);
   block.setAttribute("data-paperlens-ui", "translation");
-  block.textContent = "Translating...";
+  block.setAttribute("lang", "ko");
+  block.setAttribute("translate", "no");
+  block.textContent = "번역 중...";
 
   if (contained) {
     paragraphEl.appendChild(block);
@@ -75,19 +77,17 @@ export function setBlockError(block: HTMLElement, error: string, onRetry?: () =>
   block.textContent = "";
 
   const errorSpan = document.createElement("span");
+  errorSpan.lang = "en";
   errorSpan.textContent = `[Error: ${error}]`;
   block.appendChild(errorSpan);
 
   if (onRetry) {
     const retryBtn = document.createElement("button");
     retryBtn.type = "button";
-    retryBtn.textContent = "Retry";
+    retryBtn.textContent = "다시 시도";
     retryBtn.className = "paperlens-retry-btn";
     retryBtn.addEventListener("click", (e) => {
       e.stopPropagation();
-      block.classList.remove(ERROR_CLASS);
-      block.classList.add(SKELETON_CLASS);
-      block.textContent = "Translating...";
       onRetry();
     });
     block.appendChild(retryBtn);
