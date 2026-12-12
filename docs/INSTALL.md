@@ -41,6 +41,15 @@ Gemini를 선택한 번역·API 요약·연결 테스트는 `gemini-flash-latest
 
 Vertex·OpenAI·Anthropic API는 번역과 **Paper & Article Summary**에서 각각 선택할 수 있습니다. 별도 요약 키·모델을 비우면 같은 제공자의 저장된 번역 설정을 재사용하며, 번역 모델도 없으면 해당 제공자의 기본 모델을 사용합니다. 요약 전용 키와 모델을 별도로 선택할 수도 있습니다. 다른 제공자의 키로 자동 전환하지 않습니다. 사용자 지정 HTTPS 서버는 번역에서 지원하며 저장 시 해당 서버의 권한을 요청합니다. Codex/Claude 요약에는 [별도 native host 설치](https://github.com/gmbcofficial2024/paperlens/blob/main/docs/NATIVE_INSTALL.md)가 필요합니다.
 
+## 번역할 때 전문용어를 영어로 유지하기
+
+**Settings → Translation Behavior**에서 원하는 범위에 맞춰 설정하세요.
+
+- 분야 전반에 적용할 때는 **Additional Translation Instructions**에 `Keep technical terms in English and translate the surrounding prose into natural Korean.`처럼 입력합니다. 추가 지시는 기본 번역 지침과 함께 전송됩니다.
+- 특정 용어만 영어로 남기려면 **Terminology Glossary**에 `leakage current`처럼 영어 표현을 한 줄에 하나씩 적습니다. 한국어 번역을 지정하려면 `threshold voltage => 문턱 전압`처럼 입력합니다.
+
+**Save Settings**를 누른 뒤 기사 탭을 새로고침하고 번역을 시작하세요. 요약 지시는 **Paper & Article Summary → Summary Prompt**에서 별도로 설정합니다.
+
 ## 사용하기
 
 - 영어 기사나 논문 페이지에서 `Alt+T`를 누르면 원문 옆에 번역을 표시합니다. 다시 누르면 숨기고 이후 자동 번역을 일시 정지합니다.
@@ -51,7 +60,7 @@ Vertex·OpenAI·Anthropic API는 번역과 **Paper & Article Summary**에서 각
 - 요약에서 문서 종류를 수정하고, 원문 범위를 확인하고, 요약을 복사하거나 접을 수 있습니다.
 - 사이트 공통 header/footer와 메뉴는 제외하며, 글에 속한 도입문·결론·과학적 각주·캡션은 번역과 요약에 포함합니다. 데이터 표에서는 캡션만 바로 번역하고 표의 셀 내용은 요약에 사용합니다. 참고문헌과 저자·연구비 정보는 기본적으로 제외합니다.
 - 편집 영역은 번역·요약에서 제외합니다. `translate="no"`는 인라인 번역에만 적용되므로 해당 부분도 요약 요청에 포함될 수 있습니다.
-- 2.0부터는 이전 버전의 번역 캐시를 재사용하지 않습니다. 여러 문단을 번역할 때 응답에서 문단 ID가 없거나 중복되면 해당 문단을 개별 재요청하므로 추가 비용이 들 수 있습니다.
+- 2.0부터는 1.x 번역 캐시를 재사용하지 않습니다. 여러 문단을 번역할 때 응답에서 문단 ID가 없거나 중복되면 해당 문단을 개별 재요청하므로 추가 비용이 들 수 있습니다.
 - Nature magazine 기사의 header는 짧은 소개문까지 번역·요약 본문에서 제외하고, 제목은 문서 식별에 사용합니다.
 - 설정을 저장한 후에는 기사 탭을 새로고침합니다. 탐색이나 새로고침은 현재 읽기 세션을 종료합니다.
 

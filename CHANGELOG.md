@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.1.0
+
+- Document how to keep technical terms in English using **Additional Translation Instructions** and **Terminology Glossary** in the bundled installation guide.
+- This release updates the version and documentation only. The extension code, default prompts, saved settings format and permissions are unchanged from 2.0.0.
+
 ## 2.0.0
 
 - Match translated paragraphs by request-local ID throughout streaming and final rendering. Multi-paragraph responses must include an `id` such as `PARA_1`. Missing, ambiguous or invalid items are retried individually and can incur additional charges. Single-paragraph responses may omit the ID. Version 1 translation caches are no longer reused.
