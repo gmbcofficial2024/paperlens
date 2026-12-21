@@ -4,7 +4,7 @@ This is the complete installation runbook for a user-requested PaperLens install
 
 Canonical repository: https://github.com/gmbcofficial2024/paperlens
 
-Use the latest stable **compiled Release**, Google Gemini API as the default provider with its model fixed to `gemini-flash-latest`, and the user's own API key. Other API providers and their model settings remain available when requested. Normal user installation requires Chrome and a key; it does not require cloning source, Git, Node, Python, Codex CLI or Claude CLI. Native Codex/Claude summaries are an optional, separately requested workflow in [NATIVE_INSTALL.md](NATIVE_INSTALL.md).
+Use the latest stable **compiled Release**, Google Gemini API as the default provider with its model fixed to `gemini-flash-latest`, and the user's own API key. Other API providers and their model settings remain available when requested. Standard installation needs Chrome and user-provided credentials. It requires no source checkout, Git, Node, Python or native CLI. Claude CLI summaries are an optional, separately requested workflow in [NATIVE_INSTALL.md](NATIVE_INSTALL.md).
 
 ## 1. Select the environment and installation folder
 
@@ -95,13 +95,16 @@ If browser controls cannot complete a step, give the user the exact folder and t
 
 Open PaperLens **Settings** or direct the user there. Guide the user to enter their own key through the Settings UI; do not ask them to paste a key into the chat, logs, a file or the repository.
 
-- **Translation Provider**: Google Gemini and the user's key by default. The shared Release fixes only Gemini requests to `gemini-flash-latest`. If the user requests another provider, keep that provider and its supported model; do not replace it with Gemini.
-- **Summary Provider**: Google Gemini API by default. Vertex, OpenAI and Anthropic API summaries are also supported when requested. A blank summary key or model reuses that same provider's saved translation setting; an unset translation model uses the provider default. Never use a different provider's key. API summaries do not require a native CLI.
+- In **API Providers**, Gemini, OpenAI and Anthropic use API keys. For a custom server, the HTTPS URL and key go under **Custom API (OpenAI-compatible)**.
+- For Vertex AI, let the user select their own Google Cloud service account file with **Google Vertex AI → Choose JSON**. Never collect, print, stage or distribute the file or its contents. The extension uses the JSON project and the global endpoint. Saving can request optional permission for `https://oauth2.googleapis.com/*`. Leave the account setup pending if the user has not supplied it in Settings.
+- In **Providers & Models**, select the provider and model for **Translation**, **Paragraph Explanations** and **Paper & Article Summary** independently. Gemini is the default for new installs. The shared Release fixes only Gemini to `gemini-flash-latest`. Preserve the user's choices when updating.
+- Features share a credential per provider. Vertex JSON takes precedence over previous Vertex API keys, including a separate summary key. Preserve any **Existing summary keys** unless the user asks to switch to the provider key. Never move keys between providers. API summaries support Gemini, Vertex, OpenAI and Anthropic without a native CLI.
+- If the installed stable Release still shows **Translation Provider**, use its API key field and leave a new summary key empty to reuse the same provider's key.
 - Choose **Save Settings**, then refresh the article tab.
 
-On update, old Gemini Pro/Lite selections are normalized to Gemini Flash Latest. Other provider choices and keys are retained; recognized older model presets migrate to their current counterparts. The former native Codex defaults `gpt-5.5` and `gpt-6.1-sol` migrate to `gpt-6.2-sol`; other explicit native model choices and custom-server models/endpoints are retained. See [current models and migrations](MODELS.md). If version 1.1.2 was used to save settings and switched the provider to Gemini, the intended provider must be selected again. Never copy credentials between providers. Google may update the version behind the fixed `latest` alias. Source development builds also retain Gemini model selection.
+On update, old Gemini Pro/Lite selections are normalized to Gemini Flash Latest. Supported provider choices and keys are retained. Recognized older model presets migrate to their current counterparts. Version 2.2.0 removes Codex CLI summaries. Profiles that used it have no summary provider selected and automatic summaries turned off. Leave that choice to the user unless they specify a replacement. Keep explicit Claude CLI models and custom-server settings. See [current models and migrations](MODELS.md). If version 1.1.2 was used to save settings and switched the provider to Gemini, the intended provider must be selected again. Never copy credentials between providers. Google may update the version behind the fixed `latest` alias. Source development builds also retain Gemini model selection.
 
-See [INSTALL.md](INSTALL.md#api-키-저장하기) for the detailed UI steps and [PRIVACY.md](PRIVACY.md) for provider destinations and local storage. Do not automatically run a paid connection test, translation or summary as part of installing files. Run it when requested by the user and report its actual result; a translation connection test does not verify a separately configured summary provider.
+See [INSTALL.md](INSTALL.md#api-키-저장하기) for the detailed UI steps and [PRIVACY.md](PRIVACY.md) for provider destinations and local storage. Do not automatically run a paid connection test, translation, explanation or summary as part of installing files. Run it when requested by the user and report its actual result; a translation connection test does not verify a separately configured summary provider.
 
 ## 5. Report completion accurately
 

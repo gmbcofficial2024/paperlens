@@ -1,8 +1,8 @@
 # PaperLens
 
-영어 논문과 웹 기사의 원문 옆에 한국어 번역을 붙이고, 본문 위에 읽기 쉬운 요약을 표시하는 Chrome 확장 프로그램입니다. 각 사용자는 자신의 API 키를 사용합니다.
+영어 논문과 웹 기사에 한국어 번역과 문단별 해설을 붙이고, 본문 위에 요약을 표시하는 Chrome 확장 프로그램입니다. 각 사용자는 자신의 API 키나 Vertex AI 서비스 계정 JSON을 사용합니다.
 
-PaperLens adds Korean translation beside original English passages and structured inline summaries to scientific papers and ordinary web articles.
+PaperLens adds Korean translations, on-demand paragraph explanations and structured summaries to scientific papers and web articles.
 
 ## Install PaperLens / AI agent entry point
 
@@ -41,24 +41,29 @@ GitHub 배포는 Chrome의 스토어 자동 업데이트를 제공하지 않습�
 
 ## 처음 사용하기
 
-1. [Google AI Studio](https://aistudio.google.com/apikey)에서 자신의 Gemini API 키를 발급합니다.
-2. PaperLens의 **Settings**에서 **Translation Provider → Google Gemini**에 키를 입력합니다. 배포판에서 Gemini를 사용할 때 모델은 **Gemini Flash Latest (`gemini-flash-latest`)**로 고정됩니다.
-3. **Summary Provider → Google Gemini API**를 선택합니다. 별도 요약 키를 비워 두면 번역용 Gemini 키를 재사용합니다.
-4. **Save Settings**를 누른 뒤 영어 기사나 논문 페이지를 엽니다.
+1. 사용할 제공자의 인증 정보를 준비합니다. Gemini API 키는 [Google AI Studio](https://aistudio.google.com/apikey)에서 발급할 수 있습니다.
+2. **Settings → API Providers**에서 Gemini, OpenAI, Anthropic은 API 키를 입력합니다. **Google Vertex AI → Choose JSON**에서는 본인의 [서비스 계정 JSON 파일](docs/INSTALL.md#vertex-ai-서비스-계정-json)을 선택합니다.
+3. **Providers & Models**에서 번역, 문단 해설, 요약에 사용할 제공자와 모델을 각각 고릅니다.
+4. **Save Settings**를 누릅니다. Vertex AI는 Google 인증 서버 접근 권한을 요청할 수 있습니다. 제공자 옆에 **Saved**가 표시되면 영어 기사나 논문을 엽니다.
 
 | 기능 | 사용 방법 |
 |---|---|
 | 원문 옆 번역 표시·숨기기 | `Alt+T` 또는 팝업의 번역 버튼 |
 | 진행 중인 번역 중단·재개 | 읽기 도구의 **번역 중단**을 누르면 완료한 문단은 남습니다. **번역 재개** 또는 `Alt+T`로 이어서 번역합니다. |
 | 원문과 번역 문장 대조 | 연결된 문장을 클릭하거나 읽기 도구의 **이전 문장**·**다음 문장**에 `Tab`으로 이동해 `Enter`를 누릅니다. `Esc`로 고정을 풉니다. |
+| 문단별 해설 | 번역문 끝의 **문단 해설**을 누르면 문장 사이의 논리, 용어, 수치의 의미와 해석할 때 주의할 점을 한국어로 풀어 줍니다. |
 | 현재 문서 요약 | `Alt+S` 또는 팝업의 요약 버튼 |
 | 설정 변경 후 적용 | 저장 후 기사 탭 새로고침 |
 
-**Test saved API connection**은 저장된 번역 설정으로 짧은 요청을 보냅니다. 배포판은 **Gemini의 번역·요약 모델만** `gemini-flash-latest`로 고정합니다. Vertex AI, OpenAI, Anthropic API는 번역과 **Paper & Article Summary**에서 각각 선택할 수 있습니다. 요약 전용 키·모델을 비우면 같은 제공자의 저장된 번역 설정을 사용하며, 번역 모델도 미설정이면 해당 제공자의 기본 모델을 사용합니다. 사용자 지정 서버는 번역에서 지원합니다. 알려진 이전 모델 선택은 같은 용도의 현재 모델로 전환하며 제공자와 API 키는 유지합니다. [현재 모델과 전환 안내](docs/MODELS.md)를 확인하세요. 번역·요약·연결 테스트에는 선택한 제공자의 API 요금이 발생할 수 있습니다. 번역 시작 전 자동 요약은 기본적으로 꺼져 있습니다. Codex·Claude 로컬 요약은 별도 설치 후 사용할 수 있습니다.
+**Settings → Providers & Models → Paragraph Explanations**에서 해설용 제공자와 모델을 번역·요약과 별도로 선택합니다. **문단 해설**을 처음 누르면 해당 원문과 같은 절의 직전 번역 대상 문단 끝부분(최대 600자), 용어집과 추가 번역 지시를 해설 제공자에게 보냅니다. 사용한 모델은 해설 아래에 표시됩니다. 같은 화면에서 완료된 해설을 접고 다시 펼칠 때는 추가 요청이 없습니다. [해설 설정과 사용법](docs/INSTALL.md#문단-해설)
+
+**Test saved API connection**은 저장된 번역 설정으로 짧은 요청을 보냅니다. 배포판은 **Gemini의 번역·해설·요약 모델만** `gemini-flash-latest`로 고정합니다. Vertex AI, OpenAI, Anthropic API도 세 기능에서 각각 선택할 수 있습니다. 같은 제공자를 고르면 인증 정보를 공유합니다. Vertex AI에 JSON을 등록하면 번역·해설·요약 모두 해당 서비스 계정을 사용합니다. 다른 API에서 예전 요약 전용 키를 따로 쓰던 경우 **API Providers → Existing summary keys**에서 해당 키를 지우고 저장하면 기본 키로 전환됩니다. 사용자 지정 서버는 번역과 문단 해설에서 지원합니다. 알려진 이전 모델 선택은 같은 용도의 현재 모델로 전환하며 제공자와 API 키는 유지합니다. [현재 모델과 전환 안내](docs/MODELS.md)를 확인하세요. 번역·해설·요약·연결 테스트에는 선택한 제공자의 API 요금이 발생할 수 있습니다. 번역 시작 전 자동 요약은 기본적으로 꺼져 있습니다. Claude CLI 요약은 별도 설치 후 사용할 수 있습니다.
+
+**2.2.0 업데이트**에서 Codex CLI 요약을 제거했습니다. 기존에 Codex를 선택했다면 자동 요약이 꺼집니다. **Settings → Providers & Models → Paper & Article Summary**에서 요약 제공자를 선택하고 저장하세요. 자동 요약은 원하는 경우 다시 켤 수 있습니다.
 
 기존 Gemini Pro·Lite 모델 선택은 업데이트 시 Gemini Flash Latest로 전환됩니다. 다른 제공자의 선택과 API 키는 유지됩니다. `1.1.2`에서 설정을 저장해 Gemini로 바뀌었다면 사용할 제공자를 다시 선택하세요. Gemini 모델 식별자는 고정되지만 Google이 `latest` 별칭이 가리키는 버전을 갱신할 수 있습니다. [Google 모델 별칭 안내](https://ai.google.dev/gemini-api/docs/models#latest)
 
-API 키는 해당 브라우저 프로필의 로컬 저장소에 보관됩니다. PaperLens 계정이나 공용 API 키는 없습니다. 사용 전 [개인정보 안내](docs/PRIVACY.md)를 확인하세요.
+인증 정보는 해당 브라우저 프로필에만 보관합니다. 서비스 계정 JSON은 개인 키를 포함하므로 연구실 배포 파일, GitHub, 채팅에 첨부하지 마세요. PaperLens 계정이나 공용 API 키는 없습니다. 사용 전 [개인정보 안내](docs/PRIVACY.md)를 확인하세요.
 
 ## 처리 범위
 
@@ -96,9 +101,9 @@ npm run test:browser
 
 `main`에 push하거나 Pull Request를 열면 CI가 검증합니다. 버전 파일을 맞추고 `v<version>` 태그를 push하면 검증 후 GitHub Release가 생성됩니다. [배포 절차](docs/RELEASING.md)와 [기여 안내](CONTRIBUTING.md)를 참고하세요.
 
-## 선택 사항: Codex·Claude 요약
+## Claude CLI 요약 사용하기
 
-Codex CLI 또는 Claude CLI 요약은 전체 소스, Node, 인증된 CLI와 별도의 native host 등록이 필요합니다. Windows Codex는 관리자 승인 한 번으로 제한된 Windows 샌드박스를 초기 설정해야 합니다. 일반 API 키 설치에는 필요하지 않습니다. [Windows native 설치 안내](docs/NATIVE_INSTALL.md)를 참고하세요.
+Claude CLI 요약에는 전체 소스, Node, 로그인한 Claude CLI와 별도의 native host 등록이 필요합니다. [Windows native 설치 안내](docs/NATIVE_INSTALL.md)를 참고하세요. 기존 API 요약은 그대로 사용할 수 있습니다.
 
 ## 라이선스
 

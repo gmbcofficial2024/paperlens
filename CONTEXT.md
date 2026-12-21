@@ -25,7 +25,7 @@ The combined model usage produced by summary and translation during one Page Rea
 _Avoid_: Translation usage, widget total
 
 **Provider Draft**:
-The raw, unsaved credential, model, and endpoint values being edited for one translation provider.
+The unsaved values for one provider, including its shared API key, its custom endpoint where applicable, and the model chosen for each feature.
 _Avoid_: Provider settings, saved key
 
 **Saved Settings Baseline**:

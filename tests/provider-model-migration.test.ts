@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { defaultSettings, mergeSettings } from "../src/shared/schema";
+import { PROVIDERS } from "../src/shared/providers";
 
 const legacySettings = () => ({
   currentProvider: "openai",
@@ -19,7 +20,7 @@ const legacySettings = () => ({
   maxConcurrency: 2,
   customPrompt: "Preserve scientific qualifications.",
   summary: {
-    provider: "codex",
+    provider: "claude",
     autoGenerate: true,
     prompt: "Summarize the supplied evidence.",
     codexModel: "gpt-5.5",
@@ -33,11 +34,10 @@ const legacySettings = () => ({
 
 test("known OpenAI model migrations preserve balanced and economical choices", () => {
   for (const [previous, current] of [
-    ["gpt-6-astra", "gpt-6.2-astra"],
+    ["gpt-6-astra", "gpt-6.3-astra"],
     ["gpt-6.1-sol", "gpt-6.2-sol"],
-    ["gpt-6.1-terra", "gpt-6.2-sol"],
     ["gpt-5.6-sol", "gpt-6.2-sol"],
-    ["gpt-5.6-terra", "gpt-6.2-sol"],
+    ["gpt-5.6-terra", "gpt-6.1-terra"],
     ["gpt-5.6-luna", "gpt-6-luna"],
     ["gpt-4.1", "gpt-6.2-sol"],
     ["gpt-4o", "gpt-6.2-sol"],
@@ -86,9 +86,9 @@ test("model refresh preserves every key, provider, custom endpoint and unrelated
   assert.deepEqual(migrated.providerSettings.custom, raw.providerSettings.custom);
   assert.equal(migrated.summary.geminiApiKey, raw.summary.geminiApiKey);
   assert.equal(migrated.summary.vertexApiKey, raw.summary.vertexApiKey);
-  assert.equal(migrated.summary.codexModel, "gpt-6.2-sol");
+  assert.equal("codexModel" in migrated.summary, false);
   assert.equal(migrated.summary.claudeModel, "opus");
-  assert.equal(migrated.summary.provider, "codex");
+  assert.equal(migrated.summary.provider, "claude");
   assert.equal(migrated.summary.autoGenerate, true);
   assert.equal(migrated.summary.prompt, raw.summary.prompt);
   assert.equal(migrated.currentProvider, raw.currentProvider);
@@ -98,28 +98,35 @@ test("model refresh preserves every key, provider, custom endpoint and unrelated
   assert.deepEqual(mergeSettings(migrated), migrated);
 });
 
-test("current explicit API model IDs survive migration unchanged", () => {
-  for (const model of ["gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite"]) {
-    assert.equal(mergeSettings({ providerSettings: { vertex: { model } } })
-      .providerSettings.vertex.model, model);
-  }
-  for (const model of ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-luna"]) {
-    assert.equal(mergeSettings({ providerSettings: { openai: { model } } })
-      .providerSettings.openai.model, model);
-  }
-  for (const model of ["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]) {
-    assert.equal(mergeSettings({ providerSettings: { anthropic: { model } } })
-      .providerSettings.anthropic.model, model);
+test("every listed model survives normalization across translation, explanation and summary", () => {
+  for (const provider of ["gemini", "vertex", "openai", "anthropic"] as const) {
+    const field = `${provider}Model` as const;
+    for (const { id: model } of PROVIDERS[provider].models) {
+      const settings = mergeSettings({
+        currentProvider: provider,
+        providerSettings: { [provider]: { model } },
+        explanation: { provider, models: { [provider]: model } },
+        summary: { provider, [field]: model },
+      });
+      assert.equal(settings.providerSettings[provider].model, model);
+      assert.equal(settings.explanation?.models[provider], model);
+      assert.equal(settings.summary[field], model);
+    }
   }
 });
 
-test("Codex default refresh migrates only the exact previous defaults", () => {
-  assert.equal(defaultSettings().summary.codexModel, "gpt-6.2-sol");
-  assert.equal(mergeSettings({ summary: { codexModel: "gpt-5.5" } }).summary.codexModel, "gpt-6.2-sol");
-  assert.equal(mergeSettings({ summary: { codexModel: "gpt-6.1-sol" } }).summary.codexModel, "gpt-6.2-sol");
-  for (const model of ["gpt-5.5-pro", "gpt-5.6-sol", "gpt-6-astra", "private-codex-model-v7"]) {
-    assert.equal(mergeSettings({ summary: { provider: "codex", codexModel: model } })
-      .summary.codexModel, model);
-  }
+test("removing Codex never silently selects a paid API or runs another CLI", () => {
+  const raw = legacySettings();
+  raw.summary.provider = "codex";
+  const migrated = mergeSettings(raw);
+  assert.equal(migrated.summary.provider, null);
+  assert.equal(migrated.summary.autoGenerate, false);
+  assert.equal(migrated.summary.prompt, raw.summary.prompt);
+  assert.equal(migrated.summary.geminiApiKey, raw.summary.geminiApiKey);
+  assert.equal(migrated.summary.vertexApiKey, raw.summary.vertexApiKey);
+  assert.equal(migrated.summary.claudeModel, raw.summary.claudeModel);
+  assert.equal("codexModel" in migrated.summary, false);
+  assert.deepEqual(mergeSettings(migrated), migrated);
+  assert.equal(defaultSettings().summary.provider, "gemini");
   assert.equal(defaultSettings().summary.claudeModel, "opus");
 });

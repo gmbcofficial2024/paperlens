@@ -122,17 +122,15 @@ test("fresh distribution settings explicitly expose the fixed Gemini API model",
   assert.equal(settings.summary.geminiModel, "gemini-flash-latest");
 });
 
-for (const provider of ["codex", "claude"] as const) {
-  test(`distribution preserves the saved ${provider} native summary choice and model`, async () => {
-    const raw = legacySettings();
-    raw.summary.provider = provider;
-    const settings = (await edition(true)).mergeSettings(raw);
-    assert.equal(settings.summary.provider, provider);
-    assert.equal(settings.summary.codexModel, "native-codex-model");
-    assert.equal(settings.summary.claudeModel, "native-claude-model");
-    assert.equal(settings.summary.geminiModel, "gemini-flash-latest");
-  });
-}
+test("distribution preserves the saved Claude native summary choice and model", async () => {
+  const raw = legacySettings();
+  raw.summary.provider = "claude";
+  const settings = (await edition(true)).mergeSettings(raw);
+  assert.equal(settings.summary.provider, "claude");
+  assert.equal("codexModel" in settings.summary, false);
+  assert.equal(settings.summary.claudeModel, "native-claude-model");
+  assert.equal(settings.summary.geminiModel, "gemini-flash-latest");
+});
 
 test("distribution applies the policy on local settings reads and persisted updates", async () => {
   const core = await edition(true);
@@ -238,7 +236,7 @@ test("an absent distribution define retains development providers, models and na
   assert.equal(settings.summary.geminiModel, "arbitrary-summary-model");
   const native = legacySettings();
   native.summary.provider = "codex";
-  assert.equal(core.mergeSettings(native).summary.provider, "codex");
+  assert.equal(core.mergeSettings(native).summary.provider, null);
   for (const provider of ["gemini", "vertex", "openai", "anthropic", "custom"] as const) {
     const prepared = core.prepareProviderRequest({
       provider,

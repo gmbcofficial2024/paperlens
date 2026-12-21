@@ -20,7 +20,6 @@ const CHILD_ENVIRONMENT_ALLOWLIST = new Set([
   "anthropic_auth_token",
   "appdata",
   "claude_code_oauth_token",
-  "codex_home",
   "comspec",
   "home",
   "http_proxy",
@@ -28,7 +27,6 @@ const CHILD_ENVIRONMENT_ALLOWLIST = new Set([
   "localappdata",
   "node_extra_ca_certs",
   "no_proxy",
-  "openai_api_key",
   "path",
   "pathext",
   "ssl_cert_file",
@@ -70,59 +68,6 @@ function writeMessage(message, fd = 1) {
   fs.writeSync(fd, body);
 }
 
-function findOnPath(fileName, environment) {
-  const pathValue =
-    environment.PATH ?? environment.Path ?? environment.path ?? "";
-  for (const directory of pathValue.split(path.delimiter)) {
-    if (!directory) continue;
-    const candidate = path.join(directory, fileName);
-    try {
-      if (fs.statSync(candidate).isFile()) return candidate;
-    } catch {
-      // Continue searching the remaining explicit PATH entries.
-    }
-  }
-  return null;
-}
-
-function spawnSpec(command, args, environment = process.env) {
-  if (process.platform === "win32" && command === "codex") {
-    // npm's codex.ps1 is the normal Windows CLI launcher. Prefer it over a
-    // same-named packaged desktop executable that may also be present on PATH.
-    const script = findOnPath("codex.ps1", environment);
-    if (script) {
-      return {
-        file: "pwsh.exe",
-        args: ["-NoProfile", "-NonInteractive", "-File", script, ...args],
-        label: script,
-      };
-    }
-
-    const executable = findOnPath("codex.exe", environment);
-    if (executable) {
-      return {
-        file: executable,
-        args,
-        label: executable,
-      };
-    }
-
-    throw new Error(
-      "Secure Codex launcher not found. Expected codex.ps1 or codex.exe on PATH.",
-    );
-  }
-
-  const executable =
-    process.platform === "win32" && command === "claude"
-      ? "claude.exe"
-      : command;
-  return {
-    file: executable,
-    args,
-    label: executable,
-  };
-}
-
 function sanitizeChildEnvironment(environment = process.env) {
   const sanitized = {};
   for (const [name, value] of Object.entries(environment)) {
@@ -137,23 +82,23 @@ function sanitizeChildEnvironment(environment = process.env) {
   return sanitized;
 }
 
-function runCommand(command, args, input, options = {}) {
+function runClaude(args, input, options = {}) {
   const spawnImpl = options.spawnImpl ?? spawn;
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const environment = options.environment ?? process.env;
-  const spec = spawnSpec(command, args, environment);
+  const executable = process.platform === "win32" ? "claude.exe" : "claude";
 
   return new Promise((resolve, reject) => {
     let child;
     try {
-      child = spawnImpl(spec.file, spec.args, {
+      child = spawnImpl(executable, args, {
         cwd: options.cwd,
         env: sanitizeChildEnvironment(environment),
         windowsHide: true,
         stdio: ["pipe", "pipe", "pipe"],
       });
     } catch (error) {
-      reject(new Error(`${spec.label} failed to start: ${error.message}`));
+      reject(new Error(`${executable} failed to start: ${error.message}`));
       return;
     }
 
@@ -169,7 +114,7 @@ function runCommand(command, args, input, options = {}) {
     const timer = setTimeout(() => {
       child.kill();
       finish(() => {
-        reject(new Error(`${command} timed out after ${timeoutMs / 1000}s.`));
+        reject(new Error(`${executable} timed out after ${timeoutMs / 1000}s.`));
       });
     }, timeoutMs);
 
@@ -191,7 +136,7 @@ function runCommand(command, args, input, options = {}) {
         if (code !== 0) {
           reject(
             new Error(
-              `${spec.label} exited with code ${code}: ${stderr || stdout}`.trim(),
+              `${executable} exited with code ${code}: ${stderr || stdout}`.trim(),
             ),
           );
           return;
@@ -212,20 +157,15 @@ function removeTempDirectory(directory) {
   fs.rmSync(directory, { recursive: true, force: true });
 }
 
-async function runIsolatedCommand(
-  command,
-  argsForDirectory,
-  input,
-  dependencies = {},
-) {
+async function runIsolatedClaude(message, dependencies) {
+  const args = buildClaudeArgs(message);
   const createDirectory =
     dependencies.createTempDirectory ?? createTempDirectory;
   const removeDirectory =
     dependencies.removeTempDirectory ?? removeTempDirectory;
   const directory = createDirectory();
   try {
-    const args = argsForDirectory(directory);
-    return await runCommand(command, args, input, {
+    return await runClaude(args, message.prompt, {
       ...dependencies,
       cwd: directory,
     });
@@ -243,75 +183,6 @@ function appendValidatedOption(args, flag, value, label) {
     throw new Error(`Invalid ${label}.`);
   }
   args.push(flag, normalized);
-}
-
-function requireWindowsCodexSandbox(environment) {
-  if (process.platform !== "win32") return;
-  const readEnvironment = (name) => Object.entries(environment).find(
-    ([key, value]) => key.toLowerCase() === name && typeof value === "string" && value.length > 0,
-  )?.[1];
-  // Codex's Windows default uses the OS profile, not HOME/USERPROFILE overrides.
-  const codexHome = readEnvironment("codex_home") ?? path.join(
-    os.userInfo().homedir,
-    ".codex",
-  );
-  let ready = false;
-  try {
-    ready = path.isAbsolute(codexHome) && fs.lstatSync(
-      path.join(codexHome, ".sandbox", "setup_marker.json"),
-    ).isFile();
-  } catch {
-    // Check readiness metadata only. Never provision or read sandbox secrets.
-  }
-  if (!ready) {
-    throw new Error(
-      "Codex's elevated Windows sandbox needs one-time administrator setup. Complete that setup in Codex, then retry Alt+S.",
-    );
-  }
-}
-
-function buildCodexArgs(message, workingDirectory) {
-  // Windows Codex requires root read access even with its elevated sandbox.
-  // Keep writes denied. This mode can read outside the temporary workspace.
-  const filesystemPolicy = process.platform === "win32"
-    ? 'permissions.paperlens_summary.filesystem={":root"="read"}'
-    : 'permissions.paperlens_summary.filesystem={":root"="deny",":workspace_roots"={"."="read"}}';
-  const args = [
-    "exec",
-    "--skip-git-repo-check",
-    "--ephemeral",
-    "--ignore-user-config",
-    "--ignore-rules",
-    "--strict-config",
-    "--disable",
-    "web_search",
-    "-c",
-    'default_permissions="paperlens_summary"',
-    "-c",
-    filesystemPolicy,
-    "-c",
-    "permissions.paperlens_summary.network.enabled=false",
-    "-c",
-    'approval_policy="never"',
-    "-c",
-    'shell_environment_policy.inherit="none"',
-    "-c",
-    "allow_login_shell=false",
-    "-c",
-    "agents.enabled=false",
-    "-c",
-    `developer_instructions=${JSON.stringify(SUMMARY_SYSTEM_PROMPT)}`,
-    "-C",
-    workingDirectory,
-  ];
-  if (process.platform === "win32") {
-    args.push("-c", 'windows.sandbox="elevated"');
-  }
-  appendValidatedOption(args, "-m", message.codexModel, "Codex model");
-  // User profiles are intentionally ignored: they can add tools, MCP servers,
-  // instructions, or permissions that break the summary isolation boundary.
-  args.push("-");
-  return args;
 }
 
 function buildClaudeArgs(message) {
@@ -347,28 +218,12 @@ async function handleMessage(message, dependencies = {}) {
     throw new Error("Missing summary prompt.");
   }
 
-  if (message.provider === "codex") {
-    requireWindowsCodexSandbox(dependencies.environment ?? process.env);
-    const summary = await runIsolatedCommand(
-      "codex",
-      (directory) => buildCodexArgs(message, directory),
-      message.prompt,
-      dependencies,
-    );
-    return { ok: true, summary };
+  if (message.provider !== "claude") {
+    throw new Error("Unsupported summary provider.");
   }
 
-  if (message.provider === "claude") {
-    const summary = await runIsolatedCommand(
-      "claude",
-      () => buildClaudeArgs(message),
-      message.prompt,
-      dependencies,
-    );
-    return { ok: true, summary };
-  }
-
-  throw new Error(`Unsupported summary provider: ${message.provider}`);
+  const summary = await runIsolatedClaude(message, dependencies);
+  return { ok: true, summary };
 }
 
 async function main() {
@@ -388,12 +243,8 @@ module.exports = {
   CHROME_NATIVE_MESSAGE_MAX_BYTES,
   SUMMARY_SYSTEM_PROMPT,
   buildClaudeArgs,
-  buildCodexArgs,
   handleMessage,
   readMessage,
-  runCommand,
-  runIsolatedCommand,
   sanitizeChildEnvironment,
-  spawnSpec,
   writeMessage,
 };

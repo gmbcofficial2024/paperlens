@@ -1,3 +1,5 @@
+import { explanationContext, explanationText } from "../shared/explanation";
+import { attachExplanation, type ParagraphExplanation } from "./paragraph-explanation";
 import { hashText } from "../shared/cache";
 import { sendRuntimeMessage } from "../shared/messages";
 import type { StreamMessage, StreamRequest } from "../shared/stream-protocol";
@@ -5,6 +7,7 @@ import { extractStreamingParagraphTranslations, validParagraph } from "../shared
 import type {
   CacheEntry,
   ExtensionSettings,
+  ExplanationConfig,
   ParagraphResult,
   SentenceAlignment,
   TokenUsage,
@@ -50,6 +53,7 @@ export interface TranslationSessionStatus {
 }
 
 export interface PageTranslationSession {
+  setExplanationConfig(config: ExplanationConfig): void;
   toggle(): Promise<void>;
   refresh(): Promise<void>;
   stop(): void;
@@ -69,10 +73,15 @@ export interface PageTranslationSessionOptions {
   onRequestSummary?: () => void;
 }
 
-interface PreparedParagraph {
+interface ParagraphSource {
   element: HTMLElement;
   text: string;
   literals: string[];
+}
+
+interface PreparedParagraph extends ParagraphSource {
+  previous?: ParagraphSource;
+  explanation?: ParagraphExplanation;
   id: string;
   block: HTMLElement;
 }
@@ -87,13 +96,22 @@ interface OwnedPort {
   cancel(): void;
 }
 
-function currentSource(paragraph: PreparedParagraph): boolean {
-  const {element, text, literals} = paragraph;
+function sameExplanationScope(a: HTMLElement, b: HTMLElement): boolean {
+  // Documents can use sibling sections or articles without any heading text.
+  const selector = "section, article, [role='article'], [role='region'], figure, table, aside";
+  return a.closest(selector) === b.closest(selector);
+}
+
+function sameSource(a: ParagraphSource | undefined, b: ParagraphSource | undefined): boolean {
+  return a === b || !!(a && b && a.element === b.element && a.text === b.text &&
+    a.literals.length === b.literals.length && a.literals.every((value, i) => value === b.literals[i]));
+}
+
+function currentSource(paragraph: ParagraphSource): boolean {
+  const {element} = paragraph;
   if (!element.isConnected || isEditor(element) || !translationEnabled(element) ||
       element.closest(SOURCE_UI_SELECTOR + "," + GATE_SELECTOR) || isSourceHidden(element)) return false;
-  const current = translationInput(element);
-  return current.text === text && current.literals.length === literals.length &&
-    current.literals.every((value, i) => value === literals[i]);
+  return sameSource(paragraph, {element, ...translationInput(element)});
 }
 
 function restoreLiterals(result: ParagraphResult, literals: string[]): ParagraphResult | null {
@@ -269,6 +287,7 @@ async function runWithConcurrency(
 }
 
 class PageTranslationSessionImpl implements PageTranslationSession {
+  private explanationConfig?: ExplanationConfig;
   private active = false;
   private stopped = false;
   private visible = true;
@@ -313,6 +332,7 @@ class PageTranslationSessionImpl implements PageTranslationSession {
     if (!this.active) return;
     if (mode === "source") {
       this.visible = false;
+      this.cancelExplanations();
       toggleBlocksVisibility(false);
       return;
     }
@@ -338,6 +358,7 @@ class PageTranslationSessionImpl implements PageTranslationSession {
     if (this.stopped) return this.resume();
     if (this.active && this.visible) {
       this.visible = false;
+      this.cancelExplanations();
       toggleBlocksVisibility(false);
       setWidgetReadingMode("source");
       hideWidget();
@@ -366,7 +387,12 @@ class PageTranslationSessionImpl implements PageTranslationSession {
     await this.runPass(false);
   }
 
+  private cancelExplanations(): void {
+    for (const paragraph of this.ownedParagraphs) paragraph.explanation?.cancel();
+  }
+
   stop(): void {
+    this.cancelExplanations();
     if (!this.inProgress && this.ownedPorts.size === 0 && this.retryCancellations.size === 0) {
       return;
     }
@@ -406,6 +432,7 @@ class PageTranslationSessionImpl implements PageTranslationSession {
   }
 
   reset(): void {
+    this.explanationConfig = undefined;
     this.stopped = false;
     this.generation++;
     this.runToken++;
@@ -421,6 +448,7 @@ class PageTranslationSessionImpl implements PageTranslationSession {
     this.ownedPorts.clear();
 
     for (const paragraph of this.ownedParagraphs) {
+      paragraph.explanation?.dispose();
       unwrapSentenceSpansWithin(paragraph.element);
       unwrapSentenceSpansWithin(paragraph.block);
       paragraph.element.removeAttribute("data-paperlens-id");
@@ -469,6 +497,7 @@ class PageTranslationSessionImpl implements PageTranslationSession {
         await scheduler.yield();
         if (!this.isCurrentRun(runGeneration, activeRunToken)) return;
       }
+      this.explanationConfig ??= settings.explanationConfig;
       const sections = sortSectionsByViewportPriority(this.prepareSections(runGeneration));
       if (sections.length === 0) {
         if (initialStart) {
@@ -523,7 +552,36 @@ class PageTranslationSessionImpl implements PageTranslationSession {
     return runGeneration === this.generation && activeRunToken === this.runToken;
   }
 
+  setExplanationConfig(config: ExplanationConfig): void {
+    if (this.explanationConfig?.key === config.key) return;
+    this.explanationConfig = config;
+    for (const paragraph of this.ownedParagraphs) {
+      if (paragraph.explanation) this.mountExplanation(paragraph);
+    }
+  }
+
+  private mountExplanation(paragraph: PreparedParagraph): void {
+    paragraph.explanation?.dispose();
+    paragraph.explanation = undefined;
+    if (!this.explanationConfig) return;
+    const {key: configurationKey, label} = this.explanationConfig;
+    const {block, previous} = paragraph;
+    paragraph.explanation = attachExplanation({
+      block,
+      label,
+      request: {
+        type: "stream/explain",
+        text: explanationText(paragraph.text),
+        previous: previous && explanationContext(previous.text),
+        configurationKey,
+      },
+      isCurrent: () => this.ownedParagraphs.has(paragraph) && currentSource(paragraph) &&
+        (!previous || (sameExplanationScope(paragraph.element, previous.element) && currentSource(previous))),
+    });
+  }
+
   private releaseParagraph(paragraph: PreparedParagraph): void {
+    paragraph.explanation?.dispose();
     unwrapSentenceSpansWithin(paragraph.element);
     paragraph.element.removeAttribute("data-paperlens-id");
     paragraph.element.removeAttribute("data-paperlens-pair");
@@ -544,16 +602,25 @@ class PageTranslationSessionImpl implements PageTranslationSession {
     let usedFastFirstBatch = false;
 
     for (const section of targetSections) {
+      // Capture reading order before skipping translated paragraphs or splitting batches.
       const validParagraphs = section.paragraphs
         .map((element) => ({ element, ...translationInput(element) }))
-        .filter(({ element, text, literals }) => {
-          const previous = existing.get(element);
-          if (previous?.text === text && previous.block.isConnected &&
-              previous.literals.length === literals.length && previous.literals.every((v, i) => v === literals[i])) return false;
-          if (previous) {
-            this.releaseParagraph(previous);
+        .map((source, index, sources) => {
+          const prior = sources[index - 1];
+          const previous = prior?.text && sameExplanationScope(source.element, prior.element) ? prior : undefined;
+          return {...source, previous};
+        })
+        .filter(source => {
+          const prior = existing.get(source.element);
+          if (prior?.block.isConnected && sameSource(prior, source)) {
+            if (!sameSource(prior.previous, source.previous)) {
+              prior.previous = source.previous;
+              if (prior.explanation) this.mountExplanation(prior);
+            }
+            return false;
           }
-          return text.trim().length > 0;
+          if (prior) this.releaseParagraph(prior);
+          return source.text.trim().length > 0;
         });
 
       let start = 0;
@@ -570,13 +637,14 @@ class PageTranslationSessionImpl implements PageTranslationSession {
         const chunk = validParagraphs.slice(start, start + batchSize);
         start += chunk.length;
 
-        const paragraphs = chunk.map(({ element, text, literals }) => {
+        const paragraphs = chunk.map(({ element, text, literals, previous }) => {
           const id = `pl-${runGeneration}-${this.paragraphIndex++}`;
           element.setAttribute("data-paperlens-id", id);
           const paragraph: PreparedParagraph = {
             element,
             text,
             literals,
+            previous,
             id,
             block: createTranslationBlock(element, id),
           };
@@ -623,11 +691,14 @@ class PageTranslationSessionImpl implements PageTranslationSession {
         );
         enableCrossHighlight();
       }
+      this.mountExplanation(paragraph);
     }
   }
 
   private resetSectionBlocks(section: PreparedSection): void {
     for (const paragraph of section.paragraphs) {
+      paragraph.explanation?.dispose();
+      paragraph.explanation = undefined;
       paragraph.block.classList.remove("paperlens-error", "paperlens-streaming");
       paragraph.block.classList.add("paperlens-skeleton");
       paragraph.block.textContent = "번역 중...";
@@ -651,7 +722,7 @@ class PageTranslationSessionImpl implements PageTranslationSession {
     });
     if (isAuthConfigError(error) && !this.authToastShownForRun) {
       this.authToastShownForRun = true;
-      showPageToast("API 키 설정이 필요합니다. 확장 아이콘의 Settings에서 키를 확인하세요.", "error");
+      showPageToast("Settings → API Providers에서 인증 정보와 접근 권한을 확인하세요.", "error");
     }
   }
 

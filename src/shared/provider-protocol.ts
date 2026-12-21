@@ -1,7 +1,7 @@
 import { PROVIDERS } from "./providers";
 import { DISTRIBUTION_API_MODEL, IS_DISTRIBUTION } from "./distribution-policy";
 import { SseEventDecoder, type SseEvent } from "./sse";
-import { buildVertexApiKeyUrl, buildVertexBody, isGemini4Model } from "./vertex";
+import { buildVertexApiKeyUrl, buildVertexProjectUrl, buildVertexBody, googleGenerationConfig } from "./vertex";
 import type { ProviderId, ProviderSetting, TokenUsage } from "./types";
 
 export type ProviderOutputMode = "json" | "text";
@@ -64,7 +64,10 @@ function jsonRequest(
   };
 }
 
-export function prepareProviderRequest(options: ProviderCallOptions): PreparedProviderRequest {
+export function prepareProviderRequest(
+  options: ProviderCallOptions,
+  vertexAuth?: { projectId: string; accessToken: string },
+): PreparedProviderRequest {
   const { provider, setting, systemPrompt, userPrompt, outputMode, stream } = options;
   const model = IS_DISTRIBUTION && provider === "gemini"
     ? DISTRIBUTION_API_MODEL
@@ -72,13 +75,6 @@ export function prepareProviderRequest(options: ProviderCallOptions): PreparedPr
 
   switch (provider) {
     case "gemini": {
-      const generationConfig: Record<string, unknown> = {};
-      if (outputMode === "json") {
-        generationConfig.responseMimeType = "application/json";
-      }
-      if (isGemini4Model(model)) {
-        generationConfig.thinkingConfig = { thinkingLevel: "LOW" };
-      }
       return jsonRequest(
         `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:${stream ? "streamGenerateContent?alt=sse" : "generateContent"}`,
         {
@@ -88,15 +84,21 @@ export function prepareProviderRequest(options: ProviderCallOptions): PreparedPr
         {
           system_instruction: { parts: [{ text: systemPrompt }] },
           contents: [{ parts: [{ text: userPrompt }] }],
-          generationConfig,
+          generationConfig: googleGenerationConfig(model, outputMode === "json" ? "application/json" : undefined),
         },
       );
     }
 
     case "vertex":
+      if (setting.vertexAccount && !vertexAuth) throw new Error("Vertex service account authorization is required.");
       return jsonRequest(
-        buildVertexApiKeyUrl({ apiKey: setting.apiKey, model, stream }),
-        { "Content-Type": "application/json" },
+        vertexAuth
+          ? buildVertexProjectUrl(vertexAuth.projectId, model, stream)
+          : buildVertexApiKeyUrl({ apiKey: setting.apiKey, model, stream }),
+        {
+          "Content-Type": "application/json",
+          ...(vertexAuth ? { Authorization: "Bearer " + required(vertexAuth.accessToken, "Missing Vertex token.") } : {}),
+        },
         buildVertexBody(
           systemPrompt,
           userPrompt,
@@ -114,8 +116,10 @@ export function prepareProviderRequest(options: ProviderCallOptions): PreparedPr
         },
         {
           model,
-          ...(model === "gpt-6.2-astra"
+          ...(model === "gpt-6.3-astra"
+            || model === "gpt-6.2-astra"
             || model === "gpt-6.2-sol"
+            || model === "gpt-6.1-terra"
             || model === "gpt-6-astra"
             || model === "gpt-6.1-sol"
             ? { reasoning_effort: "low" }

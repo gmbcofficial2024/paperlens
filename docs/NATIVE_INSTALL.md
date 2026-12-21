@@ -1,40 +1,15 @@
-# Optional native summary installation on Windows
+# Optional Claude CLI summaries on Windows
 
-The shared browser ZIP works with API keys alone. This advanced path is for people who explicitly want Codex CLI or Claude CLI summaries and have the full PaperLens source checkout. Native summaries use the CLI's authenticated model service; they are not offline.
+Use this guide only if you want Claude CLI to generate summaries. The browser ZIP can use the supported APIs without a native host. Claude CLI sends the summary prompt and article text to its authenticated model service.
 
 ## Requirements
 
-- Windows with PowerShell, Node available on the browser's `PATH`, and Chrome or Edge.
-- A compatible Codex CLI or Claude CLI installation, already authenticated through that CLI's normal process.
-- For Codex on Windows, complete the elevated Windows sandbox's one-time administrator-approved setup before using the native host. Claude does not use this Codex sandbox.
-- The full source checkout, kept in a permanent directory. The host launcher refers to files there. CLI versions must support the isolation flags used by `native-host/paperlens-summary-host.js`.
-- A loaded PaperLens extension. The source checkout can be built with `npm ci` and `npm run build`, then loaded using its `dist/` folder, or you can use the browser release folder.
+- Windows with PowerShell, Node on the browser's `PATH`, and Chrome or Edge.
+- An authenticated Claude CLI installation with `claude.exe` on the browser's `PATH`. It must support the flags in `native-host/paperlens-summary-host.js`, including `--safe-mode` and `--no-session-persistence`.
+- The full PaperLens source checkout in a permanent directory. The host launcher uses files from this checkout.
+- A loaded PaperLens extension. Use the browser Release or build from source with `npm ci` and `npm run build` and load `dist/`.
 
-No Python installation is required. This repository supplies a Windows host launcher and Windows registry scripts; native installation on other operating systems is not covered by these instructions.
-
-## Complete the Codex Windows sandbox setup
-
-On Windows, PaperLens selects `windows.sandbox="elevated"` with a root-read-only filesystem profile (`":root"="read"`). Codex commands may read local files outside the temporary summary folder; this mode does not confine reads to the captured article. File writes and command network access remain blocked. Summaries still run in a temporary working folder and ignore user configuration and rules. The host retains root-deny/temporary-folder-read permissions on non-Windows systems.
-
-The Windows root-deny/temporary-folder-read profile is unsupported by the tested Codex sandbox, including its elevated backend. Update the native-host source as well as completing setup; setup alone does not repair an older host that still sends that profile. The procedure below was verified with Codex CLI `0.160.1`.
-
-Run this command in PowerShell to provision the sandbox if needed and verify it with a local echo command:
-
-```powershell
-codex sandbox -P paperlens_setup --include-managed-config -C "$env:WINDIR" `
-  -c 'windows.sandbox="elevated"' `
-  -c 'permissions.paperlens_setup.filesystem={":root"="read"}' `
-  -c 'permissions.paperlens_setup.network.enabled=false' `
-  -- "$env:WINDIR\System32\cmd.exe" /d /c 'echo PaperLens sandbox setup verified'
-```
-
-Approve the administrator/UAC prompt when your machine permits it. Successful verification prints `PaperLens sandbox setup verified`. This command makes no model request and does not save a global Windows sandbox mode in `config.toml`. Provisioning creates restricted sandbox users and related Windows permissions/firewall rules; the summarizing model does not receive administrator access. See [OpenAI's Windows sandbox instructions](https://learn.chatgpt.com/docs/windows/windows-sandbox) for setup and enterprise-policy limitations.
-
-Codex also provides `codex sandbox setup --elevated --current-user`. Its implementation in CLI `0.153.4` and `0.160.1` provisions the sandbox **and persistently saves** `[windows] sandbox="elevated"` in the active Codex `config.toml`, affecting other Codex sessions. Use that entry point only if you intend this persistent change. This behavior was checked in CLI source; the longer verification command above was the command actually executed.
-
-The native host requires a regular setup marker at `CODEX_HOME/.sandbox/setup_marker.json` before starting Codex. An explicit `CODEX_HOME` is honored case-insensitively. Otherwise, the host uses `.codex` under the Windows OS user profile, matching Codex's default; changing `HOME` or `USERPROFILE` does not redirect this check. The usual path is `%USERPROFILE%\.codex\.sandbox\setup_marker.json`. A missing marker produces setup guidance without launching the CLI or hidden administrator provisioning. The marker is a prerequisite check, not a guarantee that Windows policy, sandbox users and logon rights are still healthy.
-
-After updating the host source and completing setup, retry `Alt+S`. Do not use `--dangerously-bypass-approvals-and-sandbox` to work around sandbox errors. If administrator-approved setup is blocked on a managed machine, choose an API summary provider or use a separately configured Claude CLI instead. Use an API summary provider if you need to avoid giving Codex commands read access to other local files.
+The host passes the article on standard input and runs Claude in a temporary directory. It disables tools, MCP, browser integration and session persistence and removes the temporary working directory after the request.
 
 ## Register for your own extension ID
 
@@ -48,11 +23,11 @@ Use `-Browser Edge` for Edge. For separate Chrome and Edge installations, pass t
 
 The generated file is `native-host/com.paperlens.summary_host.json`. It contains your local path and extension ID and is ignored by Git. Generate it on your own computer; the public repository and browser ZIP do not supply a preconfigured registration. Re-register if you move the source checkout or load an extension from a new directory whose ID changes.
 
-Select **Codex CLI** or **Claude CLI** in PaperLens Settings, choose the model your CLI supports, and click **Save Settings**. Run Alt+S on an article. API translation remains separately configured.
+Select **Claude CLI** under **Paper & Article Summary** in PaperLens Settings, choose the model your CLI supports, and click **Save Settings**. Run Alt+S on an article. API translation remains separately configured.
 
 If Chrome reports that the host is unavailable, confirm that the saved provider, extension ID, browser registration, checkout path, Node executable and authenticated CLI are all correct. Restart the browser after changing its `PATH` environment. The extension's API key fields do not authenticate the CLI.
 
-If Codex reports `unelevated restricted-token sandbox cannot enforce split filesystem read restrictions`, update the native-host source and complete the Windows sandbox setup above. The browser Release ZIP does not contain the native host. Updating the source checkout updates an already registered host at the same path; no re-registration or browser extension reinstall is needed for this host-code change.
+The browser ZIP does not include the native host. Update the source checkout separately to update a registered host. If you keep the same paths and extension ID, the existing registration still works.
 
 ## Remove the optional host registration
 

@@ -203,7 +203,7 @@ function testSettings(): ExtensionSettings {
     maxConcurrency: 2,
     customPrompt: "Translate faithfully.",
     summary: {
-      provider: "codex",
+      provider: "claude",
       autoGenerate: false,
       prompt: "Summarize faithfully.",
     },

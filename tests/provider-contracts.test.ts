@@ -15,7 +15,10 @@ test("fixed provider registries expose the refreshed models and defaults", () =>
   assert.deepEqual(PROVIDERS.gemini.models.map(({ id }) => id), [
     "gemini-4-carbon",
     "gemini-4-neon",
+    "gemini-helium",
     "gemini-4-hydrogen",
+    "gemini-3.8-flash",
+    "gemini-3.5-flash-lite",
     "gemini-pro-latest",
     "gemini-flash-latest",
     "gemini-flash-lite-latest",
@@ -25,6 +28,7 @@ test("fixed provider registries expose the refreshed models and defaults", () =>
   assert.deepEqual(PROVIDERS.vertex.models.map(({ id }) => id), [
     "gemini-4-carbon",
     "gemini-4-neon",
+    "gemini-helium",
     "gemini-4-hydrogen",
     "gemini-3.8-flash",
     "gemini-3.5-flash-lite",
@@ -32,8 +36,10 @@ test("fixed provider registries expose the refreshed models and defaults", () =>
   assert.equal(PROVIDERS.vertex.defaultModel, "gemini-4-hydrogen");
 
   assert.deepEqual(PROVIDERS.openai.models.map(({ id }) => id), [
+    "gpt-6.3-astra",
     "gpt-6.2-astra",
     "gpt-6.2-sol",
+    "gpt-6.1-terra",
     "gpt-6-luna",
   ]);
   assert.equal(PROVIDERS.openai.defaultModel, "gpt-6.2-sol");
@@ -67,6 +73,8 @@ test("stored fixed-provider models migrate by product role", () => {
 
 test("every documented fixed-provider legacy model migrates to its current role", () => {
   const vertexMigrations = new Map([
+    ["google/gemini-helium", "gemini-helium"],
+    ["publishers/google/models/gemini-helium", "gemini-helium"],
     ["google/gemini-4-carbon", "gemini-4-carbon"],
     ["google/gemini-4-neon", "gemini-4-neon"],
     ["google/gemini-4-hydrogen", "gemini-4-hydrogen"],
@@ -89,9 +97,9 @@ test("every documented fixed-provider legacy model migrates to its current role"
   }
 
   const openAiMigrations = new Map([
-    ["gpt-6-astra", "gpt-6.2-astra"],
+    ["gpt-6-astra", "gpt-6.3-astra"],
     ["gpt-6.1-sol", "gpt-6.2-sol"],
-    ["gpt-6.1-terra", "gpt-6.2-sol"],
+    ["gpt-5.6-terra", "gpt-6.1-terra"],
     ["gpt-4.1", "gpt-6.2-sol"],
     ["gpt-4o", "gpt-6.2-sol"],
     ["gpt-4o-mini", "gpt-6-luna"],
@@ -156,13 +164,7 @@ test("unknown fixed-provider models fall back while absent and custom models are
 });
 
 test("Vertex request URLs contain every bare refreshed model ID", () => {
-  for (const model of [
-    "gemini-4-carbon",
-    "gemini-4-neon",
-    "gemini-4-hydrogen",
-    "gemini-3.8-flash",
-    "gemini-3.5-flash-lite",
-  ]) {
+  for (const { id: model } of PROVIDERS.vertex.models) {
     assert.equal(
       buildVertexApiKeyUrl({ apiKey: "key", model, stream: false }),
       `https://aiplatform.googleapis.com/v1/publishers/google/models/${model}:generateContent?key=key`,
@@ -280,6 +282,29 @@ test("Google request contracts preserve Gemini and Vertex casing, text output mo
   assert.deepEqual(vertexFlashBody.generationConfig, {});
 });
 
+test("Helium keeps its exact model ID and low thinking on both Google endpoints", () => {
+  for (const provider of ["gemini", "vertex"] as const) {
+    for (const stream of [true, false]) {
+      for (const outputMode of ["json", "text"] as const) {
+        const request = prepareProviderRequest({
+          provider, setting: { model: "gemini-helium", apiKey: "synthetic" },
+          systemPrompt: "system", userPrompt: "article", outputMode, stream,
+        }, provider === "vertex" ? { projectId: "demo-test", accessToken: "synthetic" } : undefined);
+        const url = new URL(request.url);
+        const path = provider === "vertex"
+          ? "/v1/projects/demo-test/locations/global/publishers/google" : "/v1beta";
+        const method = stream ? "streamGenerateContent" : "generateContent";
+        assert.equal(url.pathname, path + "/models/gemini-helium:" + method);
+        assert.equal(url.search, stream ? "?alt=sse" : "");
+        assert.deepEqual(JSON.parse(String(request.init.body)).generationConfig, {
+          thinkingConfig: { thinkingLevel: "LOW" },
+          ...(outputMode === "json" ? { responseMimeType: "application/json" } : {}),
+        });
+      }
+    }
+  }
+});
+
 test("OpenAI uses current defaults, developer instructions, JSON mode, and stream usage", () => {
   const request = prepareProviderRequest({
     provider: "openai",
@@ -329,7 +354,7 @@ test("Anthropic Sonnet 5.5 avoids up-front thinking, Haiku 5.5 disables thinking
   }), { text: "AB", usage: { inputTokens: 4, outputTokens: 5 } });
 });
 
-for (const model of ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-luna"]) {
+for (const { id: model } of PROVIDERS.openai.models) {
   for (const stream of [false, true]) {
     test(`${model} prepares a compatible ${stream ? "streaming" : "non-streaming"} translation request`, () => {
       const request = prepareProviderRequest({
@@ -371,6 +396,10 @@ for (const model of ["claude-fable-5-2", "claude-opus-5-5"]) {
 }
 
 test("Custom requests require a model and omit blank authorization", () => {
+  assert.equal(PROVIDERS.custom.requiresApiKey, false);
+  for (const id of ["gemini", "vertex", "openai", "anthropic"] as const) {
+    assert.equal(PROVIDERS[id].requiresApiKey, true);
+  }
   const request = prepareProviderRequest({
     provider: "custom",
     setting: { customUrl: "https://example.test/v1/chat/completions", model: "private-v1" },

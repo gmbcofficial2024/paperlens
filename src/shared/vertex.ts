@@ -1,5 +1,8 @@
 import { PROVIDERS } from "./providers";
 
+export const VERTEX_PROJECT_ID = /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/;
+export const VERTEX_TOKEN_URL = "https://oauth2.googleapis.com/token";
+
 export interface VertexApiKeyUrlOptions {
   apiKey?: string;
   model?: string;
@@ -7,19 +10,8 @@ export interface VertexApiKeyUrlOptions {
 }
 
 const VERTEX_MODEL_MIGRATIONS: Record<string, string> = {
-  "google/gemini-4-carbon": "gemini-4-carbon",
-  "google/gemini-4-neon": "gemini-4-neon",
-  "google/gemini-4-hydrogen": "gemini-4-hydrogen",
-  "google/gemini-4-argon": "gemini-4-carbon",
   "gemini-4-argon": "gemini-4-carbon",
-  "google/gemini-3.1-pro-preview": "gemini-4-neon",
   "gemini-3.1-pro-preview": "gemini-4-neon",
-  "google/gemini-3.5-flash": "gemini-3.8-flash",
-  "google/gemini-3.6-flash": "gemini-3.8-flash",
-  "google/gemini-3.7-flash": "gemini-3.8-flash",
-  "google/gemini-3.8-flash": "gemini-3.8-flash",
-  "google/gemini-3.5-flash-lite": "gemini-3.5-flash-lite",
-  "google/gemini-3.1-flash-lite": "gemini-3.5-flash-lite",
   "gemini-3.5-flash": "gemini-3.8-flash",
   "gemini-3.6-flash": "gemini-3.8-flash",
   "gemini-3.7-flash": "gemini-3.8-flash",
@@ -41,8 +33,8 @@ export function normalizeVertexModelForSettings(model?: string): string {
   const trimmed = model?.trim();
   if (!trimmed) return PROVIDERS.vertex.defaultModel;
 
-  const modelId = extractModelId(trimmed);
-  const migrated = VERTEX_MODEL_MIGRATIONS[modelId.toLowerCase()] ?? modelId;
+  const modelId = extractModelId(trimmed).toLowerCase().replace(/^google\//, "");
+  const migrated = VERTEX_MODEL_MIGRATIONS[modelId] ?? modelId;
   return PROVIDERS.vertex.models.some((known) => known.id === migrated)
     ? migrated
     : PROVIDERS.vertex.defaultModel;
@@ -60,7 +52,7 @@ export function normalizeOptionalVertexModel(model?: string): string | undefined
 function requireVertexApiKey(apiKey?: string): string {
   const trimmed = apiKey?.trim();
   if (!trimmed) {
-    throw new Error("Vertex API key is not configured.");
+    throw new Error("Vertex authentication failed. Choose a service account JSON in API Providers.");
   }
   return trimmed;
 }
@@ -76,8 +68,20 @@ export function buildVertexApiKeyUrl(options: VertexApiKeyUrlOptions): string {
   return url.toString();
 }
 
-export function isGemini4Model(model?: string): boolean {
-  return Boolean(model && /^gemini-4-/i.test(model.trim()));
+export function buildVertexProjectUrl(projectId: string, model: string, stream: boolean): string {
+  if (!VERTEX_PROJECT_ID.test(projectId)) throw new Error("Invalid Vertex project ID.");
+  const method = stream ? "streamGenerateContent?alt=sse" : "generateContent";
+  return `https://aiplatform.googleapis.com/v1/projects/${projectId}/locations/global/publishers/google/models/${encodeURIComponent(normalizeVertexModel(model))}:${method}`;
+}
+
+export function googleGenerationConfig(model?: string, responseMimeType?: string): Record<string, unknown> {
+  const config: Record<string, unknown> = {};
+  if (responseMimeType) config.responseMimeType = responseMimeType;
+  // Helium uses the same thinking controls as Gemini 4 but has no version prefix.
+  if (model && (model === "gemini-helium" || model.startsWith("gemini-4-"))) {
+    config.thinkingConfig = { thinkingLevel: "LOW" };
+  }
+  return config;
 }
 
 export function buildVertexBody(
@@ -87,16 +91,9 @@ export function buildVertexBody(
   model?: string,
 ): Record<string, unknown> {
   const normalizedModel = model ? normalizeVertexModel(model) : undefined;
-  const generationConfig: Record<string, unknown> = {};
-  if (responseMimeType) {
-    generationConfig.responseMimeType = responseMimeType;
-  }
-  if (isGemini4Model(normalizedModel)) {
-    generationConfig.thinkingConfig = { thinkingLevel: "LOW" };
-  }
   return {
     systemInstruction: { parts: [{ text: systemPrompt }] },
     contents: [{ role: "user", parts: [{ text: userPrompt }] }],
-    generationConfig,
+    generationConfig: googleGenerationConfig(normalizedModel, responseMimeType),
   };
 }

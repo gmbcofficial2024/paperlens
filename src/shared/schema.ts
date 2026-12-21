@@ -4,6 +4,7 @@ import {
   PROVIDER_IDS,
   SUMMARY_PROVIDER_IDS,
   type ExtensionSettings,
+  type ExplanationSettings,
   type ProviderSetting,
   type ProviderId,
   type SummarySettings,
@@ -11,11 +12,10 @@ import {
 import { DEFAULT_PROVIDER, PROVIDERS } from "./providers";
 import {
   DEFAULT_CLAUDE_SUMMARY_MODEL,
-  DEFAULT_CODEX_SUMMARY_MODEL,
   DEFAULT_SUMMARY_PROMPT,
   LEGACY_DEFAULT_SUMMARY_PROMPTS,
 } from "./summary-prompts";
-import { normalizeOptionalVertexModel } from "./vertex";
+import { normalizeOptionalVertexModel, VERTEX_PROJECT_ID } from "./vertex";
 import {
   FONT_FAMILY_PRESETS,
   FONT_SCALES,
@@ -33,12 +33,11 @@ const GEMINI_MODEL_MIGRATIONS: Record<string, string> = {
 };
 
 const OPENAI_MODEL_MIGRATIONS: Record<string, string> = {
-  "gpt-6-astra": "gpt-6.2-astra",
+  "gpt-6-astra": "gpt-6.3-astra",
   "gpt-6.1-sol": "gpt-6.2-sol",
   "gpt-6-sol": "gpt-6.2-sol",
-  "gpt-6.1-terra": "gpt-6.2-sol",
   "gpt-5.6-sol": "gpt-6.2-sol",
-  "gpt-5.6-terra": "gpt-6.2-sol",
+  "gpt-5.6-terra": "gpt-6.1-terra",
   "gpt-5.6-luna": "gpt-6-luna",
   "gpt-4.1": "gpt-6.2-sol",
   "gpt-4o": "gpt-6.2-sol",
@@ -65,17 +64,21 @@ const providerSettingSchema = z.object({
 
 const providerSettingsSchema = z.object({
   gemini: providerSettingSchema,
-  vertex: providerSettingSchema,
+  vertex: providerSettingSchema.extend({
+    vertexAccount: z.object({
+      id: z.uuid(),
+      projectId: z.string().regex(VERTEX_PROJECT_ID),
+    }).optional(),
+  }),
   openai: providerSettingSchema,
   anthropic: providerSettingSchema,
   custom: providerSettingSchema,
 });
 
 const summarySettingsSchema = z.object({
-  provider: z.enum(SUMMARY_PROVIDER_IDS).default("gemini"),
+  provider: z.enum(SUMMARY_PROVIDER_IDS).nullable().default("gemini"),
   autoGenerate: z.boolean().default(false),
   prompt: z.string().default(DEFAULT_SUMMARY_PROMPT),
-  codexModel: z.string().default(DEFAULT_CODEX_SUMMARY_MODEL),
   claudeModel: z.string().default(DEFAULT_CLAUDE_SUMMARY_MODEL),
   geminiModel: z.string().optional(),
   geminiApiKey: z.string().optional(),
@@ -87,7 +90,13 @@ const summarySettingsSchema = z.object({
   anthropicModel: z.string().optional(),
 });
 
+const explanationSettingsSchema = z.object({
+  provider: z.enum(PROVIDER_IDS),
+  models: z.partialRecord(z.enum(PROVIDER_IDS), z.string()).default({}),
+});
+
 export const settingsSchema = z.object({
+  explanation: explanationSettingsSchema.optional(),
   currentProvider: z.enum(PROVIDER_IDS).default(DEFAULT_PROVIDER),
   providerSettings: providerSettingsSchema.default({
     gemini: {},
@@ -107,7 +116,6 @@ export const settingsSchema = z.object({
     provider: "gemini",
     autoGenerate: false,
     prompt: DEFAULT_SUMMARY_PROMPT,
-    codexModel: DEFAULT_CODEX_SUMMARY_MODEL,
     claudeModel: DEFAULT_CLAUDE_SUMMARY_MODEL,
   }),
 });
@@ -117,7 +125,10 @@ export function defaultProviderSettings(): Record<ProviderId, ProviderSetting> {
 }
 
 export function defaultSettings(): ExtensionSettings {
-  return applyDistributionPolicy(settingsSchema.parse({ providerSettings: defaultProviderSettings() }));
+  return applyDistributionPolicy(settingsSchema.parse({
+    providerSettings: defaultProviderSettings(),
+    explanation: { provider: DEFAULT_PROVIDER, models: {} },
+  }));
 }
 
 function normalizeFixedModel(
@@ -131,6 +142,31 @@ function normalizeFixedModel(
   return PROVIDERS[provider].models.some(({ id }) => id === migrated)
     ? migrated
     : PROVIDERS[provider].defaultModel;
+}
+
+function mergeExplanationSettings(
+  raw: unknown,
+  currentProvider: unknown,
+  providers: Record<ProviderId, ProviderSetting>,
+): ExplanationSettings {
+  // Seed older profiles from their existing provider. Subsequent saves retain
+  // independent model choices even when the translation provider changes.
+  const initial = z.enum(PROVIDER_IDS).safeParse(currentProvider);
+  const fallback = initial.success ? initial.data : DEFAULT_PROVIDER;
+  const parsed = explanationSettingsSchema.safeParse(raw);
+  if (!parsed.success) {
+    const custom = fallback === "custom" && providers.custom.model?.trim();
+    return {provider: fallback, models: custom ? {custom} : {}};
+  }
+  const {provider, models} = parsed.data;
+  const normalized = {
+    gemini: normalizeFixedModel("gemini", models.gemini, GEMINI_MODEL_MIGRATIONS),
+    vertex: normalizeOptionalVertexModel(models.vertex),
+    openai: normalizeFixedModel("openai", models.openai, OPENAI_MODEL_MIGRATIONS),
+    anthropic: normalizeFixedModel("anthropic", models.anthropic, ANTHROPIC_MODEL_MIGRATIONS),
+    custom: models.custom?.trim(),
+  };
+  return {provider, models: Object.fromEntries(Object.entries(normalized).filter(([, model]) => model))};
 }
 
 export function mergeSettings(raw: unknown): ExtensionSettings {
@@ -153,6 +189,7 @@ export function mergeSettings(raw: unknown): ExtensionSettings {
     ...defaults,
     ...obj,
     providerSettings,
+    explanation: mergeExplanationSettings(obj.explanation, obj.currentProvider, providerSettings),
     summary,
   };
   if (fontFamily) mergedInput.fontFamily = fontFamily;
@@ -166,15 +203,16 @@ export function mergeSettings(raw: unknown): ExtensionSettings {
 
 function mergeSummarySettings(defaults: SummarySettings, rawSummary: unknown): SummarySettings {
   const raw = (rawSummary != null && typeof rawSummary === "object")
-    ? rawSummary as Partial<SummarySettings>
+    ? rawSummary as Partial<Omit<SummarySettings, "provider">> & { provider?: SummarySettings["provider"] | "codex" }
     : {};
+  // Never redirect an existing summary to another service without the user's choice.
+  const provider = raw.provider === "codex" ? null : raw.provider;
   const vertexModel = normalizeOptionalVertexModel(raw.vertexModel ?? defaults.vertexModel);
   return {
     ...defaults,
     ...raw,
-    ...(raw.codexModel === "gpt-5.5" || raw.codexModel === "gpt-6.1-sol"
-      ? { codexModel: DEFAULT_CODEX_SUMMARY_MODEL }
-      : {}),
+    provider: provider === undefined ? defaults.provider : provider,
+    autoGenerate: provider === null ? false : raw.autoGenerate ?? defaults.autoGenerate,
     ...(raw.geminiModel === "gemini-4-argon" ? { geminiModel: "gemini-4-carbon" } : {}),
     vertexModel,
     openaiModel: normalizeFixedModel("openai", raw.openaiModel, OPENAI_MODEL_MIGRATIONS),

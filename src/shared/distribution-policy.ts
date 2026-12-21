@@ -14,6 +14,10 @@ export function applyDistributionPolicy(settings: ExtensionSettings): ExtensionS
       ...settings.providerSettings,
       gemini: { ...settings.providerSettings.gemini, model: DISTRIBUTION_API_MODEL },
     },
+    explanation: {
+      provider: settings.explanation?.provider ?? settings.currentProvider,
+      models: { ...settings.explanation?.models, gemini: DISTRIBUTION_API_MODEL },
+    },
     summary: {
       ...settings.summary,
       geminiModel: DISTRIBUTION_API_MODEL,

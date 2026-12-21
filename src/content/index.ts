@@ -16,6 +16,7 @@ window.addEventListener("pagehide", () => pageReadingSession.reset());
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (message.type === "paperlens/typography") {
     applyReadingTypography(message);
+    if (message.explanationConfig) pageReadingSession.setExplanationConfig(message.explanationConfig);
     sendResponse({ ok: true });
     return;
   }

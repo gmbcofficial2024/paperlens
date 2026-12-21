@@ -41,7 +41,7 @@ test("migrates legacy provider settings and ignores unknown settings", () => {
   assert.equal(settings.summary.provider, "gemini");
   assert.equal(settings.summary.autoGenerate, false);
   assert.equal(settings.summary.prompt, DEFAULT_SUMMARY_PROMPT);
-  assert.equal(settings.summary.codexModel, "gpt-6.2-sol");
+  assert.equal("codexModel" in settings.summary, false);
   assert.equal(settings.summary.claudeModel, "opus");
 });
 
@@ -207,7 +207,7 @@ test("Vertex provider exposes Model Garden Gemini model IDs", () => {
   assert.equal(PROVIDERS.vertex.defaultModel, "gemini-4-hydrogen");
   assert.deepEqual(
     PROVIDERS.vertex.models.map((model) => model.id),
-    ["gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite"],
+    ["gemini-4-carbon", "gemini-4-neon", "gemini-helium", "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite"],
   );
   assert.equal(
     PROVIDERS.vertex.models.some((model) => model.id === "gemini-flash-latest"),

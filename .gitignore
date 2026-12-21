@@ -28,6 +28,10 @@ popup.js
 native-host/com.paperlens.summary_host.json
 *.pem
 *.key
+*service-account*.json
+*service_account*.json
+# Google Cloud's default service account key filename ends in 12 hex digits.
+*-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f].json
 
 # Local investigation notes are kept outside the public source snapshot.
 docs/research/

@@ -2,7 +2,7 @@ import type { ExtensionSettings, TranslationResult, SummaryResult, CacheEntry, T
 
 export type RuntimeRequest =
   | { type: "settings/get" }
-  | { type: "settings/update"; settings: ExtensionSettings }
+  | { type: "settings/update"; settings: ExtensionSettings; previousVertexAccountId?: string }
   | { type: "translate/paragraph"; text: string; paragraphId: string }
   | { type: "summary/generate"; title?: string; articleText: string; kind?: "paper" | "article"; sourceScope?: "loaded-page" | "abstract-only" }
   | { type: "cache/get"; hash: string }

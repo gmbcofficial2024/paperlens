@@ -8,43 +8,45 @@ async function loadOptionsDocument() {
   return parseHTML(html).document;
 }
 
-test("options shows a visible local-only translation credential storage notice", async () => {
+test("API Providers explains how to save keys and where they persist", async () => {
   const document = await loadOptionsDocument();
-  const help = document.querySelector("#translation-key-storage-help");
-
-  assert.ok(help);
+  const panel = document.querySelector("#api-providers")!;
+  assert.match(panel.textContent ?? "", /Save Settings/);
+  const help = panel.querySelector("#translation-key-storage-help")!;
   assert.equal(help.classList.contains("hidden"), false);
-  const text = help.textContent ?? "";
-  assert.match(text, /persist only after Save Settings/i);
-  assert.match(text, /local to this browser profile/i);
-  assert.match(text, /not synced/i);
-  assert.match(text, /extension removal/i);
-  assert.match(text, /profile changes/i);
-  assert.match(text, /repository root and dist as separate unpacked extensions/i);
+  assert.match(help.textContent ?? "", /local to this browser profile/i);
+  assert.match(help.textContent ?? "", /not synced/i);
+  assert.match(help.textContent ?? "", /removing the extension deletes its keys/i);
 });
 
-test("options shows Gemini and Vertex summary fallback help when their provider panels are revealed", async () => {
+test("only API Providers contains credentials and the custom endpoint", async () => {
   const document = await loadOptionsDocument();
-  const geminiFields = document.querySelector("#summary-gemini-fields");
-  const vertexFields = document.querySelector("#summary-vertex-fields");
-  const geminiHelp = document.querySelector("#summary-gemini-key-fallback-help");
-  const vertexHelp = document.querySelector("#summary-vertex-key-fallback-help");
-
-  assert.ok(geminiFields);
-  assert.ok(vertexFields);
-  assert.ok(geminiHelp);
-  assert.ok(vertexHelp);
-  assert.equal(geminiHelp.closest("#summary-gemini-fields"), geminiFields);
-  assert.equal(vertexHelp.closest("#summary-vertex-fields"), vertexFields);
-  geminiFields.classList.remove("hidden");
-  vertexFields.classList.remove("hidden");
-  assert.equal(geminiFields.classList.contains("hidden"), false);
-  assert.equal(vertexFields.classList.contains("hidden"), false);
-  assert.equal(geminiHelp.classList.contains("hidden"), false);
-  assert.equal(vertexHelp.classList.contains("hidden"), false);
-  assert.match(geminiHelp.textContent ?? "", /blank.*reuses.*saved translation.*Gemini key/i);
-  assert.match(vertexHelp.textContent ?? "", /blank.*reuses.*saved translation.*Vertex key/i);
-  assert.equal(document.querySelector<HTMLInputElement>("#api-key")?.type, "password");
-  assert.equal(document.querySelector<HTMLInputElement>("#summary-gemini-api-key")?.type, "password");
-  assert.equal(document.querySelector<HTMLInputElement>("#summary-vertex-api-key")?.type, "password");
+  const panel = document.querySelector("#api-providers")!;
+  assert.equal(panel.querySelector("h2")?.textContent, "API Providers");
+  assert.doesNotMatch(document.body.textContent ?? "", /Start with one API key/i);
+  assert.equal(document.getElementById("explanation-api-key"), null);
+  assert.equal(document.getElementById("api-quick-start-help"), null);
+  for (const input of document.querySelectorAll('input[type="password"], input[type="url"]')) {
+    assert.equal(input.closest("#api-providers"), panel);
+  }
+  for (const provider of ["gemini", "vertex", "openai", "anthropic", "custom"]) {
+    const id = `api-key-${provider}`;
+    const field = panel.querySelector<HTMLInputElement>(`#${id}`)!;
+    assert.equal(field.type, "password");
+    assert.equal(field.getAttribute("autocomplete"), "off");
+    assert.ok(panel.querySelector(`[data-toggle-password="${id}"]`));
+  }
+  assert.ok(panel.querySelector("#custom-url"));
+  assert.equal(panel.querySelector<HTMLInputElement>("#vertex-json")?.type, "file");
+  assert.match(panel.querySelector("#vertex-json")?.getAttribute("accept") ?? "", /\.json/);
+  assert.equal(panel.querySelector("#vertex-choose-json")?.textContent, "Choose JSON");
+  assert.ok(panel.querySelector("#vertex-legacy.hidden #api-key-vertex"));
+  assert.equal(panel.querySelector("#legacy-summary-keys")?.classList.contains("hidden"), true);
+  const features = document.getElementById("feature-models")!;
+  for (const id of ["provider", "model", "explanation-provider", "explanation-model", "summary-provider", "summary-gemini-model"]) {
+    assert.ok(features.querySelector(`select#${id}`));
+  }
+  assert.equal(features.querySelector('input[type="password"], input[type="url"]'), null);
+  const ids = [...document.querySelectorAll("[id]")].map(element => element.id);
+  assert.equal(new Set(ids).size, ids.length);
 });

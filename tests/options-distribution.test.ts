@@ -9,6 +9,7 @@ import { parseHTML } from "linkedom";
 import type { OptionsSettingsEditSessionDependencies } from "../src/options/settings-edit-session";
 import type { RuntimeRequest, RuntimeResponse } from "../src/shared/messages";
 import { mergeSettings } from "../src/shared/schema";
+import { PROVIDERS } from "../src/shared/providers";
 import type { ExtensionSettings, ProviderId, SummaryProviderId } from "../src/shared/types";
 
 type Factory = (dependencies: OptionsSettingsEditSessionDependencies) => { start(): Promise<void> };
@@ -54,7 +55,7 @@ function staleSettings(currentProvider: ProviderId = "custom", summaryProvider: 
       provider: summaryProvider, autoGenerate: false, prompt: "Keep claims separate.",
       geminiApiKey: "saved-summary-key", geminiModel: "gemini-pro-latest",
       vertexApiKey: "saved-summary-vertex-key", vertexModel: "gemini-4-neon",
-      codexModel: "saved-native-codex-model", claudeModel: "saved-native-claude-model",
+      claudeModel: "saved-native-claude-model",
     },
   };
 }
@@ -101,21 +102,67 @@ async function flush() {
   for (let turn = 0; turn < 30; turn += 1) await Promise.resolve();
 }
 
+for (const release of [true, false]) {
+  test(`explanation model drafts remain separate in ${release ? "release" : "source"} settings`, async () => {
+    const initial = staleSettings("gemini", "vertex");
+    const page = await harness(initial, release);
+    const provider = select(page.document, "explanation-provider");
+    const model = select(page.document, "explanation-model");
+    const change = (value: string) => {
+      provider.value = value;
+      provider.dispatchEvent(new page.window.Event("change"));
+    };
+    assert.equal(provider.value, "gemini");
+    assert.equal(Boolean(model.disabled), release);
+    assert.equal(model.value, "gemini-flash-latest");
+    if (release) assert.equal(model.options.length, 1);
+    else model.value = "gemini-helium";
+    change("custom");
+    const custom = page.document.getElementById("explanation-custom-model") as HTMLInputElement;
+    custom.value = "explain-custom";
+    change("openai");
+    assert.equal(model.disabled, false);
+    const key = page.document.getElementById("api-key-openai") as HTMLInputElement;
+    assert.equal(key.value, "saved-openai-key");
+    key.value = "updated-openai-key";
+    key.dispatchEvent(new page.window.Event("input"));
+    model.value = "gpt-6-luna";
+    change("gemini");
+    assert.equal(key.value, "updated-openai-key");
+    assert.equal((page.document.getElementById("api-key-gemini") as HTMLInputElement).value, "saved-gemini-key");
+    assert.equal(model.value, release ? "gemini-flash-latest" : "gemini-helium");
+    change("openai");
+    assert.equal(model.value, "gpt-6-luna");
+    assert.equal(page.updates.length, 0);
+    page.document.getElementById("save-btn")!.click();
+    await flush();
+    const saved = page.updates[0].settings;
+    assert.equal(saved.currentProvider, "gemini");
+    assert.equal(saved.providerSettings.openai.model, "gpt-6.2-sol");
+    assert.equal(saved.providerSettings.openai.apiKey, "updated-openai-key");
+    assert.equal(saved.summary.provider, "vertex");
+    assert.equal(saved.explanation?.provider, "openai");
+    assert.equal(saved.explanation?.models.custom, "explain-custom");
+    assert.equal(saved.explanation?.models.gemini, release ? "gemini-flash-latest" : "gemini-helium");
+    assert.equal(saved.explanation?.models.openai, "gpt-6-luna");
+    const reopened = await harness(saved, release);
+    assert.equal(select(reopened.document, "explanation-model").value, "gpt-6-luna");
+    assert.equal(select(reopened.document, "explanation-provider").value, "openai");
+  });
+}
+
 const legacyOptionsCases = [
   {
     openai: "gpt-5.6-sol", currentOpenai: "gpt-6.2-sol",
     anthropic: "claude-opus-4-8", currentAnthropic: "claude-opus-5-5",
-    codex: "gpt-5.5", currentCodex: "gpt-6.2-sol",
   },
   {
-    openai: "gpt-5.6-terra", currentOpenai: "gpt-6.2-sol",
+    openai: "gpt-5.6-terra", currentOpenai: "gpt-6.1-terra",
     anthropic: "claude-sonnet-5", currentAnthropic: "claude-sonnet-5-5",
-    codex: "private-native-codex-model", currentCodex: "private-native-codex-model",
   },
   {
     openai: "gpt-5.6-luna", currentOpenai: "gpt-6-luna",
     anthropic: "claude-haiku-4-5-20251001", currentAnthropic: "claude-haiku-5-5",
-    codex: undefined, currentCodex: "gpt-6.2-sol",
   },
 ];
 
@@ -127,7 +174,6 @@ for (const distribution of [false, true]) {
       legacy.providerSettings.openai.model = legacyCase.openai;
       legacy.providerSettings.anthropic.model = legacyCase.anthropic;
       legacy.summary.vertexModel = "gemini-3.6-flash";
-      legacy.summary.codexModel = legacyCase.codex;
       legacy.summary.claudeModel = "opus";
       // The worker normalizes persisted settings before serving Options;
       // release Options also runs its distribution-compiled normalization.
@@ -146,7 +192,7 @@ for (const distribution of [false, true]) {
       };
       const assertDraft = (currentPage: typeof page, provider: ProviderId, key: string) => {
         assert.equal(select(currentPage.document, "provider").value, provider);
-        assert.equal((currentPage.document.getElementById("api-key") as HTMLInputElement).value, key);
+        assert.equal((currentPage.document.getElementById(`api-key-${provider}`) as HTMLInputElement).value, key);
         if (provider === "custom") {
           assert.equal((currentPage.document.getElementById("custom-model") as HTMLInputElement).value, expected.custom.model);
           assert.equal((currentPage.document.getElementById("custom-url") as HTMLInputElement).value, "https://dormant.example.test/private");
@@ -156,7 +202,6 @@ for (const distribution of [false, true]) {
           assert.equal(model.value, expected[provider].model);
         }
       };
-      assert.equal((page.document.getElementById("summary-codex-model") as HTMLInputElement).value, legacyCase.currentCodex);
       assert.equal((page.document.getElementById("summary-claude-model") as HTMLInputElement).value, "opus");
       assert.equal(select(page.document, "summary-vertex-model").value, "gemini-3.8-flash");
 
@@ -164,7 +209,7 @@ for (const distribution of [false, true]) {
       for (const provider of providers) {
         visit(page, provider);
         assertDraft(page, provider, expected[provider].key);
-        (page.document.getElementById("api-key") as HTMLInputElement).value = `  ${expected[provider].key}-draft  `;
+        (page.document.getElementById(`api-key-${provider}`) as HTMLInputElement).value = `  ${expected[provider].key}-draft  `;
       }
       visit(page, "openai");
       (page.document.getElementById("save-btn") as HTMLButtonElement).click();
@@ -180,7 +225,6 @@ for (const distribution of [false, true]) {
         assert.equal(snapshot.summary.vertexModel, "gemini-3.8-flash");
         assert.equal(snapshot.summary.geminiApiKey, "saved-summary-key");
         assert.equal(snapshot.summary.vertexApiKey, "saved-summary-vertex-key");
-        assert.equal(snapshot.summary.codexModel, legacyCase.currentCodex);
         assert.equal(snapshot.summary.claudeModel, "opus");
       };
       assertSnapshot(page.updates[0].settings);
@@ -210,7 +254,6 @@ for (const distribution of [false, true]) {
       }
       assert.equal(select(reopened.document, "summary-provider").value, "vertex");
       assert.equal(select(reopened.document, "summary-vertex-model").value, "gemini-3.8-flash");
-      assert.equal((reopened.document.getElementById("summary-codex-model") as HTMLInputElement).value, legacyCase.currentCodex);
       assert.equal((reopened.document.getElementById("summary-claude-model") as HTMLInputElement).value, "opus");
       assert.equal((reopened.document.getElementById("summary-gemini-api-key") as HTMLInputElement).value, "saved-summary-key");
       assert.equal((reopened.document.getElementById("summary-vertex-api-key") as HTMLInputElement).value, "saved-summary-vertex-key");
@@ -234,21 +277,20 @@ test("shared Options retains every provider and fixes only Gemini model choices"
       assert.equal((page.document.getElementById("custom-model") as HTMLInputElement).disabled, false);
       assert.equal((page.document.getElementById("custom-url") as HTMLInputElement).disabled, false);
     } else {
-      assert.equal(model.options.length, provider === "vertex" ? 5 : provider === "anthropic" ? 4 : 3);
+      assert.deepEqual([...model.options].map(option => option.value), PROVIDERS[provider].models.map(({id}) => id));
       assert.notEqual(model.value, "gemini-flash-latest");
     }
     const summaryGemini = select(page.document, "summary-gemini-model");
     assert.deepEqual([...summaryGemini.options].map((option) => option.value), ["gemini-flash-latest"]);
     assert.equal(summaryGemini.value, "gemini-flash-latest");
     assert.equal(summaryGemini.disabled, true);
-    assert.deepEqual([...select(page.document, "summary-provider").options].map((option) => option.value), ["gemini", "vertex", "openai", "anthropic", "codex", "claude"]);
+    assert.deepEqual([...select(page.document, "summary-provider").options].map((option) => option.value), ["gemini", "vertex", "openai", "anthropic", "claude"]);
     assert.equal(select(page.document, "summary-provider").value, "vertex");
     assert.equal(select(page.document, "summary-vertex-model").disabled, false);
     assert.equal(page.document.getElementById("summary-vertex-fields")!.classList.contains("hidden"), false);
-    const note = page.document.getElementById("translation-distribution-model-note")!;
-    assert.equal(note.classList.contains("hidden"), provider !== "gemini");
-    assert.match(note.textContent ?? "", /Fixed in shared release: Gemini Flash Latest \(gemini-flash-latest\)/);
-    assert.equal(page.document.getElementById("summary-distribution-model-note")!.classList.contains("hidden"), false);
+    const note = page.document.getElementById("distribution-model-note")!;
+    assert.equal(note.classList.contains("hidden"), false);
+    assert.match(note.textContent ?? "", /shared release uses Gemini Flash Latest/);
   }
 });
 
@@ -260,10 +302,10 @@ for (const distribution of [false, true]) {
     baseline.summary.vertexModel = undefined;
     const page = await harness(baseline, distribution);
     assert.equal(select(page.document, "summary-vertex-model").value, "");
-    assert.match(select(page.document, "summary-vertex-model").options[0].textContent ?? "", /Reuse saved translation Vertex model/);
+    assert.match(select(page.document, "summary-vertex-model").options[0].textContent ?? "", /Use this provider's translation model/);
     assert.equal(select(page.document, "summary-gemini-model").value, distribution ? "gemini-flash-latest" : "");
     if (!distribution) {
-      assert.match(select(page.document, "summary-gemini-model").options[0].textContent ?? "", /Reuse saved translation Gemini model/);
+      assert.match(select(page.document, "summary-gemini-model").options[0].textContent ?? "", /Use this provider's translation model/);
     }
     (page.document.getElementById("save-btn") as HTMLButtonElement).click();
     await flush();
@@ -300,10 +342,12 @@ for (const distribution of [false, true]) {
     assert.equal(anthropicKey.value, "saved-summary-anthropic");
     assert.equal(openaiModel.value, "gpt-6.2-astra");
     assert.equal(anthropicModel.value, "claude-fable-5-2");
-    assert.deepEqual([...openaiModel.options].map((option) => option.value), ["", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-luna"]);
+    assert.deepEqual([...openaiModel.options].map((option) => option.value), ["", ...PROVIDERS.openai.models.map(({id}) => id)]);
     assert.deepEqual([...anthropicModel.options].map((option) => option.value), ["", "claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]);
     for (const provider of ["openai", "anthropic"]) {
-      assert.match(page.document.getElementById(`summary-${provider}-key-fallback-help`)!.textContent ?? "", new RegExp(`saved translation ${provider === "openai" ? "OpenAI" : "Anthropic"} key`));
+      const key = page.document.getElementById(`summary-${provider}-api-key`)!;
+      assert.ok(key.closest("#legacy-summary-keys"));
+      assert.equal(key.closest(".key-row")!.classList.contains("hidden"), false);
     }
     openaiKey.value = "  edited-summary-openai  ";
     openaiModel.value = "gpt-6-luna";
@@ -325,7 +369,6 @@ for (const distribution of [false, true]) {
     assert.equal(sent.summary.openaiModel, "gpt-6-luna");
     assert.equal(sent.summary.anthropicApiKey, "edited-summary-anthropic");
     assert.equal(sent.summary.anthropicModel, "claude-opus-5-5");
-    assert.equal(sent.summary.codexModel, "saved-native-codex-model");
     assert.equal(sent.summary.claudeModel, "saved-native-claude-model");
     assert.equal(sent.providerSettings.openai.apiKey, "saved-openai-key");
     assert.equal(sent.providerSettings.anthropic.apiKey, "saved-anthropic-key");
@@ -363,7 +406,7 @@ for (const distribution of [false, true]) {
     const page = await harness(baseline, distribution);
     for (const provider of ["openai", "anthropic"]) {
       const model = select(page.document, `summary-${provider}-model`);
-      assert.match(model.options[0].textContent ?? "", /Reuse saved translation/);
+      assert.match(model.options[0].textContent ?? "", /Use this provider's translation model/);
       model.value = "";
       (page.document.getElementById(`summary-${provider}-api-key`) as HTMLInputElement).value = "   ";
     }
@@ -392,23 +435,23 @@ test("shared provider switching and Save preserve editable non-Gemini drafts wit
   const page = await harness(baseline);
   const providerSelect = select(page.document, "provider");
   const model = select(page.document, "model");
-  const apiKey = page.document.getElementById("api-key") as HTMLInputElement;
+  const apiKey = (id: ProviderId) => page.document.getElementById(`api-key-${id}`) as HTMLInputElement;
   const changeProvider = (provider: ProviderId) => {
     providerSelect.value = provider;
     providerSelect.dispatchEvent(new page.window.Event("change"));
   };
-  apiKey.value = "  edited-openai-key  ";
+  apiKey("openai").value = "  edited-openai-key  ";
   model.value = "gpt-6.2-sol";
   changeProvider("gemini");
-  apiKey.value = "  edited-gemini-key  ";
+  apiKey("gemini").value = "  edited-gemini-key  ";
   assert.equal(model.value, "gemini-flash-latest");
   assert.equal(model.disabled, true);
   changeProvider("vertex");
-  apiKey.value = "  edited-vertex-key  ";
+  apiKey("vertex").value = "  edited-vertex-key  ";
   model.value = "gemini-3.8-flash";
   assert.equal(model.disabled, false);
   changeProvider("custom");
-  apiKey.value = "  edited-custom-key  ";
+  apiKey("custom").value = "  edited-custom-key  ";
   (page.document.getElementById("custom-model") as HTMLInputElement).value = "edited-custom-model";
   (page.document.getElementById("custom-url") as HTMLInputElement).value = "https://custom.example.test/v1/chat/completions";
   changeProvider("openai");
@@ -425,7 +468,6 @@ test("shared provider switching and Save preserve editable non-Gemini drafts wit
   assert.equal(saved.summary.geminiApiKey, "saved-summary-key");
   assert.equal(saved.summary.provider, "vertex");
   assert.equal(saved.summary.vertexModel, "gemini-3.8-flash");
-  assert.equal(saved.summary.codexModel, "saved-native-codex-model");
   assert.equal(saved.summary.claudeModel, "saved-native-claude-model");
   assert.equal(saved.providerSettings.openai.apiKey, "edited-openai-key");
   assert.equal(saved.providerSettings.openai.model, "gpt-6.2-sol");
@@ -438,7 +480,7 @@ test("shared provider switching and Save preserve editable non-Gemini drafts wit
   page.updates[0].respond({ ok: true, settings: { ...saved, providerSettings: { ...saved.providerSettings, gemini: { ...saved.providerSettings.gemini, model: "gemini-pro-latest" } }, summary: { ...saved.summary, geminiModel: "gemini-pro-latest" } } });
   await flush();
   assert.equal((page.document.getElementById("save-btn") as HTMLButtonElement).disabled, false);
-  assert.equal(apiKey.disabled, false);
+  assert.equal(apiKey("custom").disabled, false);
   assert.equal(providerSelect.disabled, false);
   assert.equal(providerSelect.value, "openai");
   assert.equal(model.disabled, false);
@@ -449,36 +491,35 @@ test("shared provider switching and Save preserve editable non-Gemini drafts wit
   changeProvider("gemini");
   assert.equal(model.value, "gemini-flash-latest");
   assert.equal(model.disabled, true);
-  assert.equal(apiKey.value, "edited-gemini-key");
+  assert.equal(apiKey("gemini").value, "edited-gemini-key");
   changeProvider("vertex");
   assert.equal(model.disabled, false);
   assert.equal(model.value, "gemini-3.8-flash");
-  assert.equal(apiKey.value, "edited-vertex-key");
+  assert.equal(apiKey("vertex").value, "edited-vertex-key");
   changeProvider("custom");
   assert.equal((page.document.getElementById("custom-model") as HTMLInputElement).value, "edited-custom-model");
   assert.equal((page.document.getElementById("custom-url") as HTMLInputElement).value, "https://custom.example.test/v1/chat/completions");
-  assert.equal(apiKey.value, "edited-custom-key");
+  assert.equal(apiKey("custom").value, "edited-custom-key");
 });
 
-test("shared native summary selections remain available while API models stay fixed after failed Save", async () => {
-  for (const provider of ["codex", "claude"] as const) {
-    const page = await harness(staleSettings("gemini", provider));
-    assert.equal(select(page.document, "summary-provider").value, provider);
-    assert.equal(select(page.document, "summary-provider").disabled, false);
-    assert.equal(page.document.getElementById(`summary-${provider}-fields`)!.classList.contains("hidden"), false);
-    (page.document.getElementById("save-btn") as HTMLButtonElement).click();
-    await flush();
-    assert.equal(page.updates.length, 1);
-    assert.equal(page.updates[0].settings.summary.provider, provider);
-    page.updates[0].respond({ ok: false, error: "controlled storage failure" });
-    await flush();
-    assert.equal(select(page.document, "provider").disabled, false);
-    for (const id of ["model", "summary-gemini-model"]) assert.equal(select(page.document, id).disabled, true);
-    assert.equal(select(page.document, "summary-vertex-model").disabled, false);
-    assert.equal(select(page.document, "summary-provider").disabled, false);
-    assert.equal(select(page.document, "summary-provider").value, provider);
-    assert.deepEqual(page.permissionCalls, ["contains"]);
-  }
+test("shared Claude summary selection survives a failed save with Gemini fixed", async () => {
+  const provider = "claude";
+  const page = await harness(staleSettings("gemini", provider));
+  assert.equal(select(page.document, "summary-provider").value, provider);
+  assert.equal(select(page.document, "summary-provider").disabled, false);
+  assert.equal(page.document.getElementById(`summary-${provider}-fields`)!.classList.contains("hidden"), false);
+  (page.document.getElementById("save-btn") as HTMLButtonElement).click();
+  await flush();
+  assert.equal(page.updates.length, 1);
+  assert.equal(page.updates[0].settings.summary.provider, provider);
+  page.updates[0].respond({ ok: false, error: "controlled storage failure" });
+  await flush();
+  assert.equal(select(page.document, "provider").disabled, false);
+  for (const id of ["model", "summary-gemini-model"]) assert.equal(select(page.document, id).disabled, true);
+  assert.equal(select(page.document, "summary-vertex-model").disabled, false);
+  assert.equal(select(page.document, "summary-provider").disabled, false);
+  assert.equal(select(page.document, "summary-provider").value, provider);
+  assert.deepEqual(page.permissionCalls, ["contains"]);
 });
 
 test("development Options retains original provider and model selection without release-only notes", async () => {
@@ -487,11 +528,10 @@ test("development Options retains original provider and model selection without 
   assert.equal(select(page.document, "provider").value, "openai");
   assert.equal(select(page.document, "provider").disabled, false);
   assert.equal(select(page.document, "model").disabled, false);
-  assert.equal(select(page.document, "summary-gemini-model").options.length, 7);
+  assert.deepEqual([...select(page.document, "summary-gemini-model").options].map(option => option.value),
+    ["", ...PROVIDERS.gemini.models.map(({id}) => id)]);
   assert.equal(select(page.document, "summary-provider").value, "vertex");
-  for (const id of ["translation-distribution-model-note", "summary-distribution-model-note"]) {
-    assert.equal(page.document.getElementById(id)?.classList.contains("hidden"), true);
-  }
+  assert.equal(page.document.getElementById("distribution-model-note")?.classList.contains("hidden"), true);
 });
 
 test("shared Custom HTTPS API uses normal permission requests and saves its selected model", async () => {

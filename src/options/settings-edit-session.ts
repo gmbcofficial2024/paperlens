@@ -1,7 +1,9 @@
 import { sendRuntimeMessage } from "../shared/messages";
+import { VERTEX_TOKEN_URL } from "../shared/vertex";
+import { VertexEditor } from "./vertex-editor";
 import { PROVIDERS, listProviders } from "../shared/providers";
 import { DISTRIBUTION_API_MODEL, IS_DISTRIBUTION } from "../shared/distribution-policy";
-import { mergeSettings } from "../shared/schema";
+import { defaultProviderSettings, mergeSettings } from "../shared/schema";
 import { redactSecrets } from "../shared/secrets";
 import {
   FONT_FAMILY_OPTIONS,
@@ -12,8 +14,10 @@ import {
   type FontFamilyPreset,
   type FontScale,
 } from "../shared/typography";
+import { PROVIDER_IDS, SUMMARY_PROVIDER_IDS, type ApiSummaryProviderId } from "../shared/types";
 import type {
   ExtensionSettings,
+  ExplanationSettings,
   ProviderId,
   ProviderSetting,
   SummaryProviderId,
@@ -29,13 +33,7 @@ export interface OptionsSettingsEditSessionDependencies {
   permissions: Pick<typeof chrome.permissions, "contains" | "request">;
 }
 
-interface ProviderDraft {
-  apiKey: string;
-  model: string;
-  customUrl: string;
-}
-
-type ProviderDrafts = Record<ProviderId, ProviderDraft>;
+const SUMMARY_APIS = PROVIDER_IDS.filter((id): id is ApiSummaryProviderId => id !== "custom");
 
 function requireElement<T extends HTMLElement>(document: Document, id: string): T {
   const element = document.getElementById(id);
@@ -43,70 +41,35 @@ function requireElement<T extends HTMLElement>(document: Document, id: string): 
   return element as T;
 }
 
-function toDraft(setting: ProviderSetting): ProviderDraft {
-  return {
-    apiKey: setting.apiKey ?? "",
-    model: setting.model ?? "",
-    customUrl: setting.customUrl ?? "",
-  };
+function providerFields<T extends string, E extends HTMLElement>(
+  document: Document,
+  providers: readonly T[],
+  fieldId: (id: T) => string,
+): Record<T, E> {
+  return Object.fromEntries(providers.map(id => [
+    id, requireElement<E>(document, fieldId(id)),
+  ])) as Record<T, E>;
 }
 
-function buildDraftSet(
-  settings: Record<ProviderId, ProviderSetting>,
-): ProviderDrafts {
-  return {
-    gemini: toDraft(settings.gemini),
-    vertex: toDraft(settings.vertex),
-    openai: toDraft(settings.openai),
-    anthropic: toDraft(settings.anthropic),
-    custom: toDraft(settings.custom),
-  };
-}
-
-function replaceDraft(
-  drafts: ProviderDrafts,
-  providerId: ProviderId,
-  draft: ProviderDraft,
-): ProviderDrafts {
-  return {
-    gemini: providerId === "gemini" ? { ...draft } : { ...drafts.gemini },
-    vertex: providerId === "vertex" ? { ...draft } : { ...drafts.vertex },
-    openai: providerId === "openai" ? { ...draft } : { ...drafts.openai },
-    anthropic: providerId === "anthropic" ? { ...draft } : { ...drafts.anthropic },
-    custom: providerId === "custom" ? { ...draft } : { ...drafts.custom },
-  };
+function existingSummaryKey(settings: ExtensionSettings, id: ApiSummaryProviderId): string | undefined {
+  const key = settings.summary[`${id}ApiKey`]?.trim();
+  return key && key !== settings.providerSettings[id].apiKey?.trim() ? key : undefined;
 }
 
 function toOptionalString(value: string): string | undefined {
   return value.trim() || undefined;
 }
 
-function providerDraftsToSettings(
-  drafts: ProviderDrafts,
-): Record<ProviderId, ProviderSetting> {
-  const toSettings = (draft: ProviderDraft): ProviderSetting => ({
-    apiKey: toOptionalString(draft.apiKey),
-    model: toOptionalString(draft.model),
-    customUrl: toOptionalString(draft.customUrl),
-  });
-
-  return {
-    gemini: toSettings(drafts.gemini),
-    vertex: toSettings(drafts.vertex),
-    openai: toSettings(drafts.openai),
-    anthropic: toSettings(drafts.anthropic),
-    custom: toSettings(drafts.custom),
-  };
-}
-
 class OptionsSettingsEditSessionImpl implements OptionsSettingsEditSession {
   private readonly providerSelect: HTMLSelectElement;
-  private readonly apiKeyInput: HTMLInputElement;
+  private readonly apiKeys: Record<ProviderId, HTMLInputElement>;
+  private readonly vertex: VertexEditor;
+  private readonly legacyKeys: Record<ApiSummaryProviderId, HTMLInputElement>;
   private readonly modelField: HTMLElement;
   private readonly modelSelect: HTMLSelectElement;
   private readonly customModelField: HTMLElement;
   private readonly customModelInput: HTMLInputElement;
-  private readonly customUrlField: HTMLElement;
+  private readonly customUrlField: HTMLDetailsElement;
   private readonly customUrlInput: HTMLInputElement;
   private readonly concurrencyInput: HTMLInputElement;
   private readonly cacheEnabledInput: HTMLInputElement;
@@ -118,26 +81,17 @@ class OptionsSettingsEditSessionImpl implements OptionsSettingsEditSession {
   private readonly fontScaleSelect: HTMLSelectElement | null;
   private readonly fontPreview: HTMLElement | null;
   private readonly unsavedIndicator: HTMLElement | null;
+  private readonly explanationProvider: HTMLSelectElement;
+  private readonly explanationModel: HTMLSelectElement;
+  private readonly explanationCustomModel: HTMLInputElement;
+  private explanationModels: ExplanationSettings["models"] = {};
+  private displayedExplanationProvider?: ProviderId;
   private readonly summaryAutoGenerateInput: HTMLInputElement;
   private readonly summaryProviderSelect: HTMLSelectElement;
-  private readonly summaryCodexFields: HTMLElement;
-  private readonly summaryCodexModelInput: HTMLInputElement;
-  private readonly summaryCodexModels: HTMLDataListElement;
-  private readonly summaryClaudeFields: HTMLElement;
+  private readonly summaryFields: Record<SummaryProviderId, HTMLElement>;
+  private readonly summaryModels: Record<ApiSummaryProviderId, HTMLSelectElement>;
   private readonly summaryClaudeModelInput: HTMLInputElement;
   private readonly summaryClaudeModels: HTMLDataListElement;
-  private readonly summaryGeminiFields: HTMLElement;
-  private readonly summaryGeminiApiKeyInput: HTMLInputElement;
-  private readonly summaryGeminiModelSelect: HTMLSelectElement;
-  private readonly summaryVertexFields: HTMLElement;
-  private readonly summaryVertexApiKeyInput: HTMLInputElement;
-  private readonly summaryVertexModelSelect: HTMLSelectElement;
-  private readonly summaryOpenaiFields: HTMLElement;
-  private readonly summaryOpenaiApiKeyInput: HTMLInputElement;
-  private readonly summaryOpenaiModelSelect: HTMLSelectElement;
-  private readonly summaryAnthropicFields: HTMLElement;
-  private readonly summaryAnthropicApiKeyInput: HTMLInputElement;
-  private readonly summaryAnthropicModelSelect: HTMLSelectElement;
   private readonly summaryPromptInput: HTMLTextAreaElement;
   private readonly clearCacheButton: HTMLButtonElement;
   private readonly saveButton: HTMLButtonElement;
@@ -148,14 +102,16 @@ class OptionsSettingsEditSessionImpl implements OptionsSettingsEditSession {
 
   private savedSettingsBaseline: ExtensionSettings | null = null;
   private baselineFormSignature: string | null = null;
-  private providerDrafts: ProviderDrafts | null = null;
+  private translationModels: Partial<Record<ProviderId, string>> = {};
   private displayedProviderId: ProviderId | null = null;
   private saveInProgress = false;
 
   constructor(private readonly dependencies: OptionsSettingsEditSessionDependencies) {
     const { document } = dependencies;
     this.providerSelect = requireElement<HTMLSelectElement>(document, "provider");
-    this.apiKeyInput = requireElement<HTMLInputElement>(document, "api-key");
+    this.apiKeys = providerFields(document, PROVIDER_IDS, id => `api-key-${id}`);
+    this.vertex = new VertexEditor(document, () => this.updateUnsavedState());
+    this.legacyKeys = providerFields(document, SUMMARY_APIS, id => `summary-${id}-api-key`);
     this.modelField = requireElement(document, "model-field");
     this.modelSelect = requireElement<HTMLSelectElement>(document, "model");
     this.customModelField = requireElement(document, "custom-model-field");
@@ -172,72 +128,45 @@ class OptionsSettingsEditSessionImpl implements OptionsSettingsEditSession {
     this.fontScaleSelect = document.getElementById("font-scale") as HTMLSelectElement | null;
     this.fontPreview = document.getElementById("font-preview");
     this.unsavedIndicator = document.getElementById("unsaved-indicator");
+    this.explanationProvider = requireElement(document, "explanation-provider");
+    this.explanationModel = requireElement(document, "explanation-model");
+    this.explanationCustomModel = requireElement(document, "explanation-custom-model");
     this.summaryAutoGenerateInput = requireElement<HTMLInputElement>(
       document,
       "summary-auto-generate",
     );
     this.summaryProviderSelect = requireElement<HTMLSelectElement>(document, "summary-provider");
-    this.summaryCodexFields = requireElement(document, "summary-codex-fields");
-    this.summaryCodexModelInput = requireElement<HTMLInputElement>(document, "summary-codex-model");
-    this.summaryCodexModels = requireElement<HTMLDataListElement>(document, "summary-codex-models");
-    this.summaryClaudeFields = requireElement(document, "summary-claude-fields");
+    this.summaryFields = providerFields(document, SUMMARY_PROVIDER_IDS, id => `summary-${id}-fields`);
+    this.summaryModels = providerFields(document, SUMMARY_APIS, id => `summary-${id}-model`);
     this.summaryClaudeModelInput = requireElement<HTMLInputElement>(
       document,
       "summary-claude-model",
     );
     this.summaryClaudeModels = requireElement<HTMLDataListElement>(document, "summary-claude-models");
-    this.summaryGeminiFields = requireElement(document, "summary-gemini-fields");
-    this.summaryGeminiApiKeyInput = requireElement<HTMLInputElement>(
-      document,
-      "summary-gemini-api-key",
-    );
-    this.summaryGeminiModelSelect = requireElement<HTMLSelectElement>(
-      document,
-      "summary-gemini-model",
-    );
-    this.summaryVertexFields = requireElement(document, "summary-vertex-fields");
-    this.summaryVertexApiKeyInput = requireElement<HTMLInputElement>(
-      document,
-      "summary-vertex-api-key",
-    );
-    this.summaryVertexModelSelect = requireElement<HTMLSelectElement>(
-      document,
-      "summary-vertex-model",
-    );
-    this.summaryOpenaiFields = requireElement(document, "summary-openai-fields");
-    this.summaryOpenaiApiKeyInput = requireElement<HTMLInputElement>(document, "summary-openai-api-key");
-    this.summaryOpenaiModelSelect = requireElement<HTMLSelectElement>(document, "summary-openai-model");
-    this.summaryAnthropicFields = requireElement(document, "summary-anthropic-fields");
-    this.summaryAnthropicApiKeyInput = requireElement<HTMLInputElement>(document, "summary-anthropic-api-key");
-    this.summaryAnthropicModelSelect = requireElement<HTMLSelectElement>(document, "summary-anthropic-model");
     this.summaryPromptInput = requireElement<HTMLTextAreaElement>(document, "summary-prompt");
     this.clearCacheButton = requireElement<HTMLButtonElement>(document, "clear-cache-btn");
     this.saveButton = requireElement<HTMLButtonElement>(document, "save-btn");
     this.toast = requireElement(document, "toast");
     this.providerSaveControls = [
       this.providerSelect,
-      this.apiKeyInput,
+      ...Object.values(this.apiKeys),
+      this.summaryProviderSelect,
+      ...Object.values(this.summaryModels),
+      this.summaryClaudeModelInput,
       this.modelSelect,
       this.customModelInput,
       this.customUrlInput,
+      this.explanationProvider,
+      this.explanationModel,
+      this.explanationCustomModel,
       this.saveButton,
     ];
   }
 
   async start(): Promise<void> {
     this.bindEvents();
-    if (IS_DISTRIBUTION) this.configureDistributionControls();
+    requireElement(this.dependencies.document, "distribution-model-note").classList.toggle("hidden", !IS_DISTRIBUTION);
     await this.loadSettings();
-  }
-
-  private configureDistributionControls(): void {
-    this.dependencies.document.getElementById("summary-distribution-model-note")?.classList.remove("hidden");
-    this.dependencies.document.getElementById("summary-gemini-model-fallback-help")?.classList.add("hidden");
-    const summaryHelp = this.dependencies.document.getElementById("summary-provider-help");
-    if (summaryHelp) summaryHelp.textContent = "Gemini, Vertex, OpenAI and Anthropic work directly with your API keys. Only the Gemini model is fixed to Flash Latest in the shared release. Optional Codex and Claude require a separately installed Native Messaging host and a logged-in CLI.";
-    const quickStart = this.dependencies.document.getElementById("api-quick-start-help");
-    if (quickStart) quickStart.textContent = "Choose a provider, enter your own API key, then click Save Settings. Only the Gemini model is fixed in the shared release. A blank Gemini summary key reuses the saved Gemini translation key. No local CLI is needed for API providers.";
-    this.summaryGeminiModelSelect.disabled = true;
   }
 
   private bindEvents(): void {
@@ -246,8 +175,13 @@ class OptionsSettingsEditSessionImpl implements OptionsSettingsEditSession {
       this.changeProvider();
       this.updateUnsavedState();
     });
+    this.explanationProvider.addEventListener("change", () => {
+      this.explanationModels = this.readExplanationModels();
+      this.renderExplanationModel(this.explanationProvider.value as ProviderId);
+      this.updateUnsavedState();
+    });
     this.summaryProviderSelect.addEventListener("change", () => {
-      this.showSummaryProviderFields(this.summaryProviderSelect.value as SummaryProviderId);
+      this.showSummaryProviderFields(this.readSummaryProvider());
       this.updateUnsavedState();
     });
     this.saveButton.addEventListener("click", () => {
@@ -283,7 +217,8 @@ class OptionsSettingsEditSessionImpl implements OptionsSettingsEditSession {
     });
 
     const dirtyInputs: Array<HTMLElement | null> = [
-      this.apiKeyInput,
+      ...Object.values(this.apiKeys),
+      ...Object.values(this.legacyKeys),
       this.modelSelect,
       this.customModelInput,
       this.customUrlInput,
@@ -294,33 +229,23 @@ class OptionsSettingsEditSessionImpl implements OptionsSettingsEditSession {
       this.fontFamilySelect,
       this.customFontFamilyInput,
       this.fontScaleSelect,
+      this.explanationModel,
+      this.explanationCustomModel,
       this.summaryAutoGenerateInput,
-      this.summaryCodexModelInput,
       this.summaryClaudeModelInput,
-      this.summaryGeminiApiKeyInput,
-      this.summaryGeminiModelSelect,
-      this.summaryVertexApiKeyInput,
-      this.summaryVertexModelSelect,
-      this.summaryOpenaiApiKeyInput,
-      this.summaryOpenaiModelSelect,
-      this.summaryAnthropicApiKeyInput,
-      this.summaryAnthropicModelSelect,
+      ...Object.values(this.summaryModels),
       this.summaryPromptInput,
     ];
     for (const control of dirtyInputs) {
       if (!control) continue;
-      control.addEventListener("input", () => {
+      const onEdit = () => {
         if (control === this.fontFamilySelect || control === this.customFontFamilyInput || control === this.fontScaleSelect) {
           this.renderTypographyPreview();
         }
         this.updateUnsavedState();
-      });
-      control.addEventListener("change", () => {
-        if (control === this.fontFamilySelect || control === this.customFontFamilyInput || control === this.fontScaleSelect) {
-          this.renderTypographyPreview();
-        }
-        this.updateUnsavedState();
-      });
+      };
+      control.addEventListener("input", onEdit);
+      control.addEventListener("change", onEdit);
     }
   }
 
@@ -357,20 +282,8 @@ class OptionsSettingsEditSessionImpl implements OptionsSettingsEditSession {
   }
 
   private currentFormSignature(): string | null {
-    if (!this.savedSettingsBaseline || !this.providerDrafts || !this.displayedProviderId) {
-      return null;
-    }
-    const currentProvider = this.providerSelect.value as ProviderId;
-    const liveDrafts = replaceDraft(
-      this.providerDrafts,
-      this.displayedProviderId,
-      this.readDisplayedProviderDraft(this.displayedProviderId),
-    );
-    const liveSnapshot = this.createSettingsSnapshot(
-      currentProvider,
-      providerDraftsToSettings(liveDrafts),
-    );
-    return JSON.stringify(mergeSettings(liveSnapshot));
+    if (!this.savedSettingsBaseline || !this.displayedProviderId) return null;
+    return JSON.stringify(mergeSettings(this.createSettingsSnapshot()));
   }
 
   private captureBaselineSignature(): void {
@@ -385,9 +298,10 @@ class OptionsSettingsEditSessionImpl implements OptionsSettingsEditSession {
   }
 
   private updateUnsavedState(): void {
+    this.saveButton.disabled = this.saveInProgress || this.vertex.busy;
+    this.renderKeyStatus();
     const dirty = this.hasUnsavedChanges();
     this.unsavedIndicator?.classList.toggle("hidden", !dirty);
-    this.saveButton.classList.toggle("has-unsaved", dirty);
   }
 
   private showToast(message: string): void {
@@ -402,14 +316,19 @@ class OptionsSettingsEditSessionImpl implements OptionsSettingsEditSession {
   }
 
   private setProviderSaveControlsDisabled(disabled: boolean): void {
+    this.vertex.setDisabled(disabled);
     for (const control of this.providerSaveControls) {
-      const fixedInDistribution = IS_DISTRIBUTION && this.displayedProviderId === "gemini" && control === this.modelSelect;
+      const fixedInDistribution = IS_DISTRIBUTION && (
+        (this.displayedProviderId === "gemini" && control === this.modelSelect) ||
+        (this.displayedExplanationProvider === "gemini" && control === this.explanationModel) ||
+        control === this.summaryModels.gemini
+      );
       control.disabled = disabled || fixedInDistribution;
     }
-    this.summaryGeminiModelSelect.disabled = IS_DISTRIBUTION;
-    this.summaryVertexModelSelect.disabled = false;
-    this.summaryOpenaiModelSelect.disabled = false;
-    this.summaryAnthropicModelSelect.disabled = false;
+    this.apiKeys.vertex.disabled = disabled || !this.savedSettingsBaseline?.providerSettings.vertex.apiKey?.trim();
+    for (const id of SUMMARY_APIS) {
+      this.legacyKeys[id].disabled = disabled || !this.savedSettingsBaseline || !existingSummaryKey(this.savedSettingsBaseline, id);
+    }
   }
 
   private populateModelChoices(
@@ -427,104 +346,201 @@ class OptionsSettingsEditSessionImpl implements OptionsSettingsEditSession {
 
   private populateProviders(): void {
     this.providerSelect.innerHTML = "";
+    this.explanationProvider.innerHTML = "";
     for (const provider of listProviders()) {
       const option = this.dependencies.document.createElement("option");
       option.value = provider.id;
       option.textContent = provider.name;
       this.providerSelect.appendChild(option);
+      this.explanationProvider.appendChild(option.cloneNode(true));
     }
   }
 
-  private populateModels(providerId: ProviderId): void {
-    this.modelSelect.innerHTML = "";
-    const fixedGemini = IS_DISTRIBUTION && providerId === "gemini";
-    this.modelSelect.disabled = this.saveInProgress || fixedGemini;
-    this.dependencies.document.getElementById("translation-distribution-model-note")?.classList.toggle("hidden", !fixedGemini);
-    if (fixedGemini) {
-      const option = this.dependencies.document.createElement("option");
-      option.value = DISTRIBUTION_API_MODEL;
-      option.textContent = `Gemini Flash Latest (${DISTRIBUTION_API_MODEL})`;
-      this.modelSelect.appendChild(option);
-      this.modelSelect.disabled = true;
-      this.modelField.classList.remove("hidden");
-      this.customModelField.classList.add("hidden");
-      this.customUrlField.classList.add("hidden");
+  private readExplanationModels(): ExplanationSettings["models"] {
+    const models = {...this.explanationModels};
+    const provider = this.displayedExplanationProvider;
+    if (provider) {
+      const model = provider === "custom" ? this.explanationCustomModel.value.trim() : this.explanationModel.value;
+      if (model) models[provider] = model;
+      else delete models[provider];
+    }
+    return models;
+  }
+
+  private hideKey(input: HTMLInputElement): void {
+    input.type = "password";
+    const toggle = this.dependencies.document.querySelector<HTMLButtonElement>(`[data-toggle-password="${input.id}"]`);
+    if (!toggle) return;
+    toggle.setAttribute("aria-pressed", "false");
+    toggle.textContent = "Show";
+  }
+
+  private loadProviderSettings(settings: ExtensionSettings): void {
+    for (const id of PROVIDER_IDS) {
+      const input = this.apiKeys[id];
+      this.hideKey(input);
+      input.value = settings.providerSettings[id].apiKey ?? "";
+      this.translationModels[id] = settings.providerSettings[id].model;
+    }
+    this.vertex.load(settings.providerSettings.vertex.vertexAccount);
+    const legacy = !!this.apiKeys.vertex.value.trim();
+    this.apiKeys.vertex.disabled = !legacy;
+    requireElement(this.dependencies.document, "vertex-legacy").classList.toggle("hidden", !legacy);
+    this.customUrlInput.value = settings.providerSettings.custom.customUrl ?? "";
+    if (this.customUrlInput.value || this.apiKeys.custom.value) this.customUrlField.open = true;
+
+    // Preserve distinct summary-only keys from earlier versions. A duplicate
+    // of the main key should follow future replacements of that key.
+    let hasOverrides = false;
+    for (const id of SUMMARY_APIS) {
+      const input = this.legacyKeys[id];
+      const saved = existingSummaryKey(settings, id);
+      this.hideKey(input);
+      input.value = saved ?? "";
+      input.disabled = !saved;
+      input.closest(".key-row")!.classList.toggle("hidden", !saved);
+      hasOverrides ||= !!saved;
+    }
+    requireElement(this.dependencies.document, "legacy-summary-keys").classList.toggle("hidden", !hasOverrides);
+    this.providerSelect.value = settings.currentProvider;
+    this.renderTranslationModel(settings.currentProvider);
+    this.loadExplanation(settings);
+  }
+
+  private readSummaryKey(id: ApiSummaryProviderId): string | undefined {
+    if (!this.savedSettingsBaseline || !existingSummaryKey(this.savedSettingsBaseline, id)) return undefined;
+    const key = toOptionalString(this.legacyKeys[id].value);
+    return key === this.apiKeys[id].value.trim() ? undefined : key;
+  }
+
+  private renderKeyStatus(): void {
+    const baseline = this.savedSettingsBaseline;
+    if (!baseline) return;
+    const { document } = this.dependencies;
+    const showStatus = (input: HTMLInputElement, saved?: string) => {
+      const status = requireElement(document, input.id + "-status");
+      const value = input.value.trim();
+      const changed = value !== (saved?.trim() ?? "");
+      const label = changed ? (value ? "Edited" : "Will clear") : (value ? "Saved" : "Not set");
+      if (status.textContent === label) return;
+      status.dataset.state = changed ? "changed" : value ? "saved" : "empty";
+      status.textContent = label;
+    };
+    this.vertex.render(!!this.apiKeys.vertex.value.trim());
+    for (const id of PROVIDER_IDS) showStatus(this.apiKeys[id], baseline.providerSettings[id].apiKey);
+    for (const id of SUMMARY_APIS) showStatus(this.legacyKeys[id], existingSummaryKey(baseline, id));
+
+    const showHelp = (elementId: string, provider: ProviderId | SummaryProviderId | null) => {
+      const help = requireElement(document, elementId);
+      let message = "";
+      let target = "";
+      if (provider === null) {
+        message = "Your previous provider is unavailable. Choose a provider and save to resume summaries.";
+      } else if (provider === "claude") {
+        message = "Requires a native host and signed-in Claude CLI.";
+      } else if (provider === "custom") {
+        if (PROVIDERS[provider].requiresUrl && !this.customUrlInput.value.trim()) {
+          message = "Set the custom API URL";
+          target = "custom-url";
+        }
+      } else if (provider !== "vertex" || !this.vertex.reference) {
+        if (elementId === "summary-provider-help" && this.readSummaryKey(provider)) {
+          message = "Using a separate summary key";
+          target = this.legacyKeys[provider].id;
+        } else if (!this.apiKeys[provider].value.trim()) {
+          message = provider === "vertex" ? "Choose a service account JSON" : "Add a key in API Providers";
+          target = provider === "vertex" ? "vertex-choose-json" : this.apiKeys[provider].id;
+        }
+      }
+      if (help.textContent === message && help.dataset.target === target) return;
+      help.dataset.target = target;
+      if (!target) {
+        help.textContent = message;
+        return;
+      }
+      const link = document.createElement("a");
+      link.href = "#" + target;
+      link.textContent = message;
+      link.addEventListener("click", () => {
+        const details = document.getElementById(target)?.closest("details");
+        if (details) details.open = true;
+      });
+      help.replaceChildren(link);
+    };
+    showHelp("translation-key-help", this.providerSelect.value as ProviderId);
+    showHelp("explanation-key-help", this.explanationProvider.value as ProviderId);
+    showHelp("summary-provider-help", this.readSummaryProvider());
+  }
+
+  private renderExplanationModel(provider: ProviderId): void {
+    const {document} = this.dependencies;
+    this.displayedExplanationProvider = provider;
+    this.explanationProvider.value = provider;
+    const custom = provider === "custom";
+    const pinned = IS_DISTRIBUTION && provider === "gemini";
+    requireElement(document, "explanation-model-field").classList.toggle("hidden", custom);
+    requireElement(document, "explanation-custom-field").classList.toggle("hidden", !custom);
+    const models = PROVIDERS[provider].models.filter(model => !pinned || model.id === DISTRIBUTION_API_MODEL);
+    this.populateModelChoices(this.explanationModel, models);
+    this.explanationModel.disabled = this.saveInProgress || pinned;
+    if (custom) this.explanationCustomModel.value = this.explanationModels.custom ?? "";
+    else this.explanationModel.value = pinned ? DISTRIBUTION_API_MODEL
+      : this.explanationModels[provider] || PROVIDERS[provider].defaultModel;
+    if (custom) this.customUrlField.open = true;
+  }
+
+  private loadExplanation(settings: ExtensionSettings): void {
+    this.explanationModels = {...settings.explanation?.models};
+    this.renderExplanationModel(settings.explanation?.provider ?? settings.currentProvider);
+  }
+
+  private readTranslationModel(provider: ProviderId): string {
+    if (IS_DISTRIBUTION && provider === "gemini") return DISTRIBUTION_API_MODEL;
+    return provider === "custom" ? this.customModelInput.value : this.modelSelect.value;
+  }
+
+  private renderTranslationModel(provider: ProviderId): void {
+    this.displayedProviderId = provider;
+    const custom = provider === "custom";
+    const pinned = IS_DISTRIBUTION && provider === "gemini";
+    this.modelField.classList.toggle("hidden", custom);
+    this.customModelField.classList.toggle("hidden", !custom);
+    this.modelSelect.disabled = this.saveInProgress || pinned;
+    if (custom) {
+      this.customUrlField.open = true;
+      this.customModelInput.value = this.translationModels.custom ?? "";
       return;
     }
-    const provider = PROVIDERS[providerId];
-    const hasFixedModels = provider.models.length > 0;
-
-    if (!hasFixedModels) {
-      const option = this.dependencies.document.createElement("option");
-      option.value = "";
-      option.textContent = "(custom model)";
-      this.modelSelect.appendChild(option);
-    } else {
-      for (const model of provider.models) {
-        const option = this.dependencies.document.createElement("option");
-        option.value = model.id;
-        option.textContent = model.label;
-        this.modelSelect.appendChild(option);
-      }
-    }
-
-    this.modelField.classList.toggle("hidden", !hasFixedModels);
-    this.customModelField.classList.toggle("hidden", hasFixedModels);
-    this.customUrlField.classList.toggle("hidden", !provider.requiresUrl);
-    this.customModelInput.placeholder = provider.id === "vertex"
-      ? provider.defaultModel
-      : "e.g., llama-3.1-70b-instruct";
+    const models = PROVIDERS[provider].models.filter(model => !pinned || model.id === DISTRIBUTION_API_MODEL);
+    this.populateModelChoices(this.modelSelect, models);
+    this.modelSelect.value = pinned ? DISTRIBUTION_API_MODEL
+      : this.translationModels[provider] || PROVIDERS[provider].defaultModel;
   }
 
-  private readDisplayedProviderDraft(providerId: ProviderId): ProviderDraft {
-    return {
-      apiKey: this.apiKeyInput.value,
-      model: IS_DISTRIBUTION && providerId === "gemini" ? DISTRIBUTION_API_MODEL : PROVIDERS[providerId].models.length === 0
-        ? this.customModelInput.value
-        : this.modelSelect.value,
-      customUrl: this.customUrlInput.value,
-    };
-  }
-
-  private renderProviderDraft(providerId: ProviderId, draft: ProviderDraft): void {
-    this.apiKeyInput.value = draft.apiKey;
-    if (IS_DISTRIBUTION && providerId === "gemini") {
-      this.modelSelect.value = DISTRIBUTION_API_MODEL;
-    } else if (PROVIDERS[providerId].models.length === 0) {
-      this.customModelInput.value = draft.model;
-    } else {
-      this.modelSelect.value = draft.model || PROVIDERS[providerId].defaultModel;
+  private readProviderSettings(): Record<ProviderId, ProviderSetting> {
+    const result = defaultProviderSettings();
+    for (const id of PROVIDER_IDS) {
+      const model = id === this.displayedProviderId ? this.readTranslationModel(id) : this.translationModels[id];
+      result[id] = {
+        apiKey: toOptionalString(this.apiKeys[id].value),
+        model: toOptionalString(model ?? ""),
+        customUrl: id === "custom" ? toOptionalString(this.customUrlInput.value) : undefined,
+      };
     }
-    this.customUrlInput.value = draft.customUrl;
+    const account = this.vertex.reference;
+    if (account) result.vertex.vertexAccount = account;
+    return result;
   }
 
   private populateSummaryModels(): void {
-    this.summaryGeminiModelSelect.innerHTML = "";
-    const geminiModels = IS_DISTRIBUTION
-      ? [{ id: DISTRIBUTION_API_MODEL, label: `Gemini Flash Latest (${DISTRIBUTION_API_MODEL})` }]
-      : [{ id: "", label: "Reuse saved translation Gemini model" }, ...PROVIDERS.gemini.models];
-    for (const model of geminiModels) {
-      const option = this.dependencies.document.createElement("option");
-      option.value = model.id;
-      option.textContent = model.label;
-      this.summaryGeminiModelSelect.appendChild(option);
+    for (const id of SUMMARY_APIS) {
+      const pinned = IS_DISTRIBUTION && id === "gemini";
+      const options = pinned
+        ? PROVIDERS[id].models.filter(model => model.id === DISTRIBUTION_API_MODEL)
+        : [{ id: "", label: "Use this provider's translation model" }, ...PROVIDERS[id].models];
+      this.populateModelChoices(this.summaryModels[id], options);
+      this.summaryModels[id].disabled = pinned;
     }
-
-    this.populateModelChoices(this.summaryVertexModelSelect, [
-      { id: "", label: "Reuse saved translation Vertex model" },
-      ...PROVIDERS.vertex.models,
-    ]);
-    this.summaryGeminiModelSelect.disabled = IS_DISTRIBUTION;
-    this.summaryVertexModelSelect.disabled = false;
-    this.populateModelChoices(this.summaryOpenaiModelSelect, [
-      { id: "", label: "Reuse saved translation OpenAI model" },
-      ...PROVIDERS.openai.models,
-    ]);
-    this.populateModelChoices(this.summaryAnthropicModelSelect, [
-      { id: "", label: "Reuse saved translation Anthropic model" },
-      ...PROVIDERS.anthropic.models,
-    ]);
-    this.populateModelChoices(this.summaryCodexModels, PROVIDERS.openai.models);
     this.populateModelChoices(this.summaryClaudeModels, [
       { id: "opus", label: "Latest Opus alias" },
       { id: "sonnet", label: "Latest Sonnet alias" },
@@ -534,26 +550,22 @@ class OptionsSettingsEditSessionImpl implements OptionsSettingsEditSession {
     ]);
   }
 
-  private showSummaryProviderFields(providerId: SummaryProviderId): void {
-    this.summaryCodexFields.classList.toggle("hidden", providerId !== "codex");
-    this.summaryClaudeFields.classList.toggle("hidden", providerId !== "claude");
-    this.summaryGeminiFields.classList.toggle("hidden", providerId !== "gemini");
-    this.summaryVertexFields.classList.toggle("hidden", providerId !== "vertex");
-    this.summaryOpenaiFields.classList.toggle("hidden", providerId !== "openai");
-    this.summaryAnthropicFields.classList.toggle("hidden", providerId !== "anthropic");
+  private readSummaryProvider(): SummaryProviderId | null {
+    return SUMMARY_PROVIDER_IDS.find(id => id === this.summaryProviderSelect.value) ?? null;
+  }
+
+  private showSummaryProviderFields(providerId: SummaryProviderId | null): void {
+    this.summaryAutoGenerateInput.disabled = providerId === null;
+    if (providerId === null) this.summaryAutoGenerateInput.checked = false;
+    for (const id of SUMMARY_PROVIDER_IDS) {
+      this.summaryFields[id].classList.toggle("hidden", providerId !== id);
+    }
   }
 
   private changeProvider(): void {
-    if (!this.providerDrafts || !this.displayedProviderId) return;
-    this.providerDrafts = replaceDraft(
-      this.providerDrafts,
-      this.displayedProviderId,
-      this.readDisplayedProviderDraft(this.displayedProviderId),
-    );
-    const providerId = this.providerSelect.value as ProviderId;
-    this.populateModels(providerId);
-    this.displayedProviderId = providerId;
-    this.renderProviderDraft(providerId, this.providerDrafts[providerId]);
+    if (!this.displayedProviderId) return;
+    this.translationModels[this.displayedProviderId] = this.readTranslationModel(this.displayedProviderId);
+    this.renderTranslationModel(this.providerSelect.value as ProviderId);
   }
 
   private async loadSettings(): Promise<void> {
@@ -566,16 +578,8 @@ class OptionsSettingsEditSessionImpl implements OptionsSettingsEditSession {
 
       const settings = IS_DISTRIBUTION ? mergeSettings(response.settings) : response.settings;
       this.savedSettingsBaseline = settings;
-      this.providerDrafts = buildDraftSet(settings.providerSettings);
       this.populateProviders();
-      this.providerSelect.value = settings.currentProvider;
-      this.displayedProviderId = settings.currentProvider;
-      this.populateModels(settings.currentProvider);
-      this.renderProviderDraft(
-        settings.currentProvider,
-        this.providerDrafts[settings.currentProvider],
-      );
-
+      this.loadProviderSettings(settings);
       this.concurrencyInput.value = String(settings.maxConcurrency);
       this.customPromptInput.value = settings.customPrompt ?? "";
       if (this.glossaryInput) this.glossaryInput.value = settings.glossary ?? "";
@@ -589,18 +593,20 @@ class OptionsSettingsEditSessionImpl implements OptionsSettingsEditSession {
 
       this.populateSummaryModels();
       this.summaryAutoGenerateInput.checked = settings.summary.autoGenerate;
-      this.summaryProviderSelect.value = settings.summary.provider;
+      if (settings.summary.provider === null) {
+        const placeholder = this.dependencies.document.createElement("option");
+        placeholder.value = "";
+        placeholder.textContent = "Choose a provider";
+        placeholder.disabled = true;
+        placeholder.hidden = true;
+        this.summaryProviderSelect.prepend(placeholder);
+      }
+      this.summaryProviderSelect.value = settings.summary.provider ?? "";
       this.showSummaryProviderFields(settings.summary.provider);
-      this.summaryCodexModelInput.value = settings.summary.codexModel ?? "";
       this.summaryClaudeModelInput.value = settings.summary.claudeModel ?? "";
-      this.summaryGeminiApiKeyInput.value = settings.summary.geminiApiKey ?? "";
-      this.summaryGeminiModelSelect.value = settings.summary.geminiModel ?? "";
-      this.summaryVertexApiKeyInput.value = settings.summary.vertexApiKey ?? "";
-      this.summaryVertexModelSelect.value = settings.summary.vertexModel ?? "";
-      this.summaryOpenaiApiKeyInput.value = settings.summary.openaiApiKey ?? "";
-      this.summaryOpenaiModelSelect.value = settings.summary.openaiModel ?? "";
-      this.summaryAnthropicApiKeyInput.value = settings.summary.anthropicApiKey ?? "";
-      this.summaryAnthropicModelSelect.value = settings.summary.anthropicModel ?? "";
+      for (const id of SUMMARY_APIS) {
+        this.summaryModels[id].value = settings.summary[`${id}Model`] ?? "";
+      }
       this.summaryPromptInput.value = settings.summary.prompt;
       this.captureBaselineSignature();
     } catch {
@@ -616,8 +622,8 @@ class OptionsSettingsEditSessionImpl implements OptionsSettingsEditSession {
     return `${url.protocol}//${url.hostname}/*`;
   }
 
-  private async ensureCustomUrlPermission(value: string): Promise<boolean> {
-    const permission = { origins: [this.originPatternFromCustomUrl(value)] };
+  private async ensureOriginPermissions(origins: string[]): Promise<boolean> {
+    const permission = { origins };
     const alreadyGranted = await new Promise<boolean>((resolve) => {
       this.dependencies.permissions.contains(permission, resolve);
     });
@@ -628,10 +634,7 @@ class OptionsSettingsEditSessionImpl implements OptionsSettingsEditSession {
     });
   }
 
-  private createSettingsSnapshot(
-    currentProvider: ProviderId,
-    providerSettings: Record<ProviderId, ProviderSetting>,
-  ): ExtensionSettings {
+  private createSettingsSnapshot(): ExtensionSettings {
     const baseline = this.savedSettingsBaseline;
     if (!baseline) throw new Error("Settings baseline is unavailable");
 
@@ -649,8 +652,12 @@ class OptionsSettingsEditSessionImpl implements OptionsSettingsEditSession {
       this.fontScaleSelect ? this.fontScaleSelect.value : baseline.fontScale,
     );
     const snapshot: ExtensionSettings = {
-      currentProvider,
-      providerSettings,
+      currentProvider: this.providerSelect.value as ProviderId,
+      providerSettings: this.readProviderSettings(),
+      explanation: {
+        provider: this.explanationProvider.value as ProviderId,
+        models: this.readExplanationModels(),
+      },
       cacheEnabled: this.cacheEnabledInput.checked,
       maxConcurrency: parseInt(this.concurrencyInput.value) || 3,
       customPrompt: this.customPromptInput.value.trim(),
@@ -660,65 +667,57 @@ class OptionsSettingsEditSessionImpl implements OptionsSettingsEditSession {
       ...(fontScale ? { fontScale } : {}),
       summary: {
         ...baseline.summary,
-        provider: this.summaryProviderSelect.value as SummaryProviderId,
+        provider: this.readSummaryProvider(),
         autoGenerate: this.summaryAutoGenerateInput.checked,
         prompt: this.summaryPromptInput.value.trim(),
-        codexModel: this.summaryCodexModelInput.value.trim() || undefined,
         claudeModel: this.summaryClaudeModelInput.value.trim() || undefined,
-        geminiApiKey: this.summaryGeminiApiKeyInput.value.trim() || undefined,
-        geminiModel: this.summaryGeminiModelSelect.value || undefined,
-        vertexApiKey: this.summaryVertexApiKeyInput.value.trim() || undefined,
-        vertexModel: this.summaryVertexModelSelect.value || undefined,
-        openaiApiKey: toOptionalString(this.summaryOpenaiApiKeyInput.value),
-        openaiModel: toOptionalString(this.summaryOpenaiModelSelect.value),
-        anthropicApiKey: toOptionalString(this.summaryAnthropicApiKeyInput.value),
-        anthropicModel: toOptionalString(this.summaryAnthropicModelSelect.value),
+        geminiApiKey: this.readSummaryKey("gemini"),
+        geminiModel: this.summaryModels.gemini.value || undefined,
+        vertexApiKey: this.readSummaryKey("vertex"),
+        vertexModel: this.summaryModels.vertex.value || undefined,
+        openaiApiKey: this.readSummaryKey("openai"),
+        openaiModel: toOptionalString(this.summaryModels.openai.value),
+        anthropicApiKey: this.readSummaryKey("anthropic"),
+        anthropicModel: toOptionalString(this.summaryModels.anthropic.value),
       },
     };
     return IS_DISTRIBUTION ? mergeSettings(snapshot) : snapshot;
   }
 
   private async save(): Promise<void> {
-    if (
-      this.saveInProgress ||
-      !this.savedSettingsBaseline ||
-      !this.providerDrafts ||
-      !this.displayedProviderId
-    ) {
-      return;
-    }
-
-    const currentProvider = this.providerSelect.value as ProviderId;
-    this.providerDrafts = replaceDraft(
-      this.providerDrafts,
-      this.displayedProviderId,
-      this.readDisplayedProviderDraft(this.displayedProviderId),
-    );
-    const providerSettings = providerDraftsToSettings(this.providerDrafts);
-    const snapshot = this.createSettingsSnapshot(currentProvider, providerSettings);
+    if (this.saveInProgress || this.vertex.busy || !this.savedSettingsBaseline || !this.displayedProviderId) return;
+    const snapshot = this.createSettingsSnapshot();
 
     this.saveInProgress = true;
     this.setProviderSaveControlsDisabled(true);
 
+    let staged = false;
     try {
-      const customUrl = providerSettings.custom.customUrl;
+      const origins: string[] = [];
+      const customUrl = snapshot.providerSettings.custom.customUrl;
       if (customUrl) {
-        let granted: boolean;
         try {
-          granted = await this.ensureCustomUrlPermission(customUrl);
+          origins.push(this.originPatternFromCustomUrl(customUrl));
         } catch {
           this.showToast("Custom URL must use HTTPS");
           return;
         }
-        if (!granted) {
-          this.showToast("Custom API permission denied");
-          return;
-        }
       }
-
+      if (snapshot.providerSettings.vertex.vertexAccount) {
+        origins.push(new URL(VERTEX_TOKEN_URL).origin + "/*");
+      }
+      if (origins.length && !await this.ensureOriginPermissions([...new Set(origins)])) {
+        this.showToast(snapshot.providerSettings.vertex.vertexAccount
+          ? "Permission denied. Allow Google OAuth and any configured custom server to save."
+          : "Custom API permission denied");
+        return;
+      }
+      await this.vertex.stage();
+      staged = true;
       const response = await this.dependencies.sendMessage({
         type: "settings/update",
         settings: snapshot,
+        previousVertexAccountId: this.savedSettingsBaseline.providerSettings.vertex.vertexAccount?.id,
       });
       if (!response.ok || !("settings" in response)) {
         this.showSaveFailure(response.ok ? undefined : response.error, snapshot);
@@ -726,15 +725,9 @@ class OptionsSettingsEditSessionImpl implements OptionsSettingsEditSession {
       }
 
       const settings = IS_DISTRIBUTION ? mergeSettings(response.settings) : response.settings;
+      staged = false;
       this.savedSettingsBaseline = settings;
-      this.providerDrafts = buildDraftSet(settings.providerSettings);
-      this.providerSelect.value = settings.currentProvider;
-      this.displayedProviderId = settings.currentProvider;
-      this.populateModels(this.displayedProviderId);
-      this.renderProviderDraft(
-        this.displayedProviderId,
-        this.providerDrafts[this.displayedProviderId],
-      );
+      this.loadProviderSettings(settings);
       if (this.fontFamilySelect) this.fontFamilySelect.value = settings.fontFamily ?? "default";
       if (this.customFontFamilyInput) this.customFontFamilyInput.value = settings.customFontFamily ?? "";
       if (this.fontScaleSelect) this.fontScaleSelect.value = settings.fontScale ?? "md";
@@ -744,6 +737,7 @@ class OptionsSettingsEditSessionImpl implements OptionsSettingsEditSession {
     } catch (error) {
       this.showSaveFailure(error, snapshot);
     } finally {
+      if (staged) await this.vertex.discardStaged().catch(() => this.showToast("Could not remove the unused local Vertex key."));
       this.saveInProgress = false;
       this.setProviderSaveControlsDisabled(false);
     }
@@ -756,21 +750,13 @@ class OptionsSettingsEditSessionImpl implements OptionsSettingsEditSession {
     const secrets = [
       ...Object.values(this.savedSettingsBaseline?.providerSettings ?? {})
         .map((provider) => provider.apiKey),
-      ...Object.values(this.providerDrafts ?? {}).map((draft) => draft.apiKey),
       ...Object.values(snapshot.providerSettings).map((provider) => provider.apiKey),
-      this.savedSettingsBaseline?.summary.geminiApiKey,
-      this.savedSettingsBaseline?.summary.vertexApiKey,
-      this.savedSettingsBaseline?.summary.openaiApiKey,
-      this.savedSettingsBaseline?.summary.anthropicApiKey,
-      snapshot.summary.geminiApiKey,
-      snapshot.summary.vertexApiKey,
-      snapshot.summary.openaiApiKey,
-      snapshot.summary.anthropicApiKey,
-      this.apiKeyInput.value,
-      this.summaryGeminiApiKeyInput.value,
-      this.summaryVertexApiKeyInput.value,
-      this.summaryOpenaiApiKeyInput.value,
-      this.summaryAnthropicApiKeyInput.value,
+      ...SUMMARY_APIS.flatMap(id => [
+        this.savedSettingsBaseline?.summary[`${id}ApiKey`],
+        snapshot.summary[`${id}ApiKey`],
+        this.legacyKeys[id].value,
+      ]),
+      ...Object.values(this.apiKeys).map(input => input.value),
     ].flatMap((secret) => secret ? [secret, secret.trim()] : [])
       .filter(Boolean)
       .sort((left, right) => right.length - left.length);

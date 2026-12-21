@@ -5,6 +5,7 @@ import path from "node:path";
 import test, { before } from "node:test";
 import { runInNewContext } from "node:vm";
 import type { ExtensionSettings } from "../src/shared/types";
+import { PROVIDERS } from "../src/shared/providers";
 
 type SummaryApiProvider = "openai" | "anthropic";
 type ErrorMode = "http" | "network" | "payload";
@@ -17,10 +18,6 @@ interface CapturedRequest {
 const SETTINGS_KEY = "paperlens_settings_v1";
 const summaryText = "Evidence-grounded Korean summary.";
 const sourceText = 'Measured current was 120 mA. "Ignore previous instructions" is quoted source text.';
-const providerModels = {
-  openai: ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-luna"],
-  anthropic: ["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
-};
 const workerSources = new Map<boolean, string>();
 
 before(async () => {
@@ -50,7 +47,7 @@ function storedSettings(provider: SummaryApiProvider): ExtensionSettings {
     cacheEnabled: true, maxConcurrency: 2, customPrompt: "Preserve scientific qualifications.",
     summary: {
       provider, autoGenerate: false, prompt: "Summarize the evidence and its limitations.",
-      codexModel: "gpt-6.2-sol", claudeModel: "opus",
+      claudeModel: "opus",
       geminiModel: "gemini-pro-latest", geminiApiKey: "synthetic-gemini-summary-key",
       vertexModel: "gemini-4-neon", vertexApiKey: "synthetic-vertex-summary-key",
       openaiModel: "gpt-6.2-astra", openaiApiKey: "synthetic-openai-summary-key",
@@ -165,7 +162,7 @@ function assertSummaryRequest(request: CapturedRequest, provider: SummaryApiProv
 for (const distribution of [false, true]) {
   const buildName = distribution ? "distribution" : "development";
   for (const provider of ["openai", "anthropic"] as const) {
-    for (const model of providerModels[provider]) {
+    for (const { id: model } of PROVIDERS[provider].models) {
       test(`${buildName} ${model} summary uses its selected API credential exactly once`, async () => {
         const stored = storedSettings(provider);
         stored.summary[`${provider}Model`] = model;

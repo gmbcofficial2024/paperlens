@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { webcrypto } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { parseHTML } from "linkedom";
 import {
   enableCrossHighlight,
@@ -141,7 +142,8 @@ function testSettings(overrides: Partial<ExtensionSettings> = {}): ExtensionSett
 async function waitFor(condition: () => boolean, label: string): Promise<void> {
   for (let i = 0; i < 200; i += 1) {
     if (condition()) return;
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    // Linkedom's mocked window timer also shadows globalThis.setTimeout.
+    await delay(5);
   }
   assert.fail(`Timed out waiting for ${label}`);
 }
@@ -546,8 +548,8 @@ test("options page supports glossary persistence, password visibility toggles, d
   assert.equal(unsavedEl.classList.contains("hidden"), true);
 
   // Password show/hide toggle
-  const apiKeyInput = doc.getElementById("api-key") as HTMLInputElement;
-  const toggleBtn = doc.querySelector<HTMLButtonElement>('[data-toggle-password="api-key"]')!;
+  const apiKeyInput = doc.getElementById("api-key-gemini") as HTMLInputElement;
+  const toggleBtn = doc.querySelector<HTMLButtonElement>('[data-toggle-password="api-key-gemini"]')!;
   assert.equal(apiKeyInput.type, "password");
   toggleBtn.dispatchEvent(new parsed.window.Event("click", { bubbles: true }));
   assert.equal(apiKeyInput.type, "text");

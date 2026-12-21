@@ -220,58 +220,81 @@ function editCustomDraft(
   values: { apiKey: string; model: string; customUrl: string },
 ): void {
   selectProvider(harness, "custom");
-  element<HTMLInputElement>(harness, "#api-key").value = values.apiKey;
+  element<HTMLInputElement>(harness, "#api-key-custom").value = values.apiKey;
   element<HTMLInputElement>(harness, "#custom-model").value = values.model;
   element<HTMLInputElement>(harness, "#custom-url").value = values.customUrl;
 }
 
-test("legacy native Codex default and OpenAI Luna load as their approved replacement models", async () => {
+test("legacy OpenAI Luna loads as its current replacement", async () => {
   const legacy = initialSettings();
   legacy.currentProvider = "openai";
   legacy.providerSettings.openai.model = "gpt-5.6-luna";
-  legacy.summary.codexModel = "gpt-5.5";
   const harness = await createHarness({}, mergeSettings(legacy));
 
-  assert.equal(element<HTMLInputElement>(harness, "#summary-codex-model").value, "gpt-6.2-sol");
+  assert.equal(harness.document.getElementById("summary-codex-model"), null);
   const model = element<HTMLSelectElement>(harness, "#model");
   assert.equal(model.value, "gpt-6-luna");
   assert.ok([...model.options].some((option) => option.value === "gpt-6-luna"));
-  assert.equal(element<HTMLInputElement>(harness, "#api-key").value, "saved-openai");
+  assert.equal(element<HTMLInputElement>(harness, "#api-key-openai").value, "saved-openai");
 });
 
 test("native summary suggestions show current models while arbitrary saved IDs remain editable and survive Save", async () => {
   const baseline = initialSettings();
-  baseline.summary.provider = "codex";
-  baseline.summary.codexModel = "private-codex-deployment";
+  baseline.summary.provider = "claude";
   baseline.summary.claudeModel = "private-claude-deployment";
   const harness = await createHarness({}, baseline);
-  for (const [provider, expected] of [
-    ["codex", ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-luna"]],
-    ["claude", ["opus", "sonnet", "haiku", "fable", "claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]],
-  ] as const) {
-    const input = element<HTMLInputElement>(harness, `#summary-${provider}-model`);
-    assert.equal(input.tagName, "INPUT");
-    assert.equal(input.value, `private-${provider}-deployment`);
-    assert.equal(input.disabled, false);
-    const listId = input.getAttribute("list");
-    assert.ok(listId, "Native model input should offer suggestions without restricting values");
-    const datalist = element<HTMLDataListElement>(harness, `#${listId}`);
-    assert.deepEqual([...datalist.querySelectorAll("option")].map((option) => option.value), expected);
-    input.value = `  edited-private-${provider}-deployment  `;
-  }
+  const input = element<HTMLInputElement>(harness, "#summary-claude-model");
+  assert.equal(input.value, "private-claude-deployment");
+  assert.equal(input.disabled, false);
+  const listId = input.getAttribute("list");
+  assert.ok(listId, "Native model input should offer suggestions without restricting values");
+  const datalist = element<HTMLDataListElement>(harness, `#${listId}`);
+  assert.deepEqual([...datalist.querySelectorAll("option")].map((option) => option.value), [
+    "opus", "sonnet", "haiku", "fable", "claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5",
+  ]);
+  input.value = "  edited-private-claude-deployment  ";
   click(harness, "#save-btn");
   await waitFor(() => harness.runtime.updateCalls.length === 1, "custom native model Save");
-  assert.equal(harness.runtime.updateCalls[0].settings.summary.codexModel, "edited-private-codex-deployment");
   assert.equal(harness.runtime.updateCalls[0].settings.summary.claudeModel, "edited-private-claude-deployment");
   harness.runtime.updateCalls[0].respond({ ok: true, settings: harness.runtime.updateCalls[0].settings });
   await waitFor(() => !element<HTMLButtonElement>(harness, "#save-btn").disabled, "native controls after Save");
-  assert.equal(element<HTMLInputElement>(harness, "#summary-codex-model").value, "  edited-private-codex-deployment  ");
   assert.equal(element<HTMLInputElement>(harness, "#summary-claude-model").value, "  edited-private-claude-deployment  ");
+});
+
+test("a matching old summary key follows the provider key without copying any other credentials", async () => {
+  const settings = initialSettings();
+  settings.summary.geminiApiKey = settings.providerSettings.gemini.apiKey;
+  settings.summary.openaiApiKey = "only-for-summaries";
+  delete settings.providerSettings.openai.apiKey;
+  const harness = await createHarness({}, settings);
+  const gemini = element<HTMLInputElement>(harness, "#api-key-gemini");
+  const status = element(harness, "#api-key-gemini-status");
+  assert.equal(element<HTMLInputElement>(harness, "#summary-gemini-api-key").disabled, true);
+  assert.equal(element<HTMLInputElement>(harness, "#summary-openai-api-key").disabled, false);
+  assert.equal(element<HTMLInputElement>(harness, "#api-key-openai").value, "");
+  assert.equal(status.textContent, "Saved");
+  gemini.value = " changed-key ";
+  dispatch(harness, gemini, "input");
+  assert.equal(status.textContent, "Edited");
+  click(harness, '[data-toggle-password="api-key-gemini"]');
+  assert.equal(gemini.type, "text");
+  click(harness, "#save-btn");
+  await waitFor(() => harness.runtime.updateCalls.length === 1, "save rotated key");
+  const update = harness.runtime.updateCalls[0];
+  assert.equal(update.settings.providerSettings.gemini.apiKey, "changed-key");
+  assert.equal(update.settings.summary.geminiApiKey, undefined);
+  assert.equal(update.settings.summary.openaiApiKey, "only-for-summaries");
+  assert.equal(update.settings.providerSettings.openai.apiKey, undefined);
+  update.respond({ok: true, settings: update.settings});
+  await waitFor(() => !gemini.disabled, "unlock after rotating key");
+  assert.equal(status.textContent, "Saved");
+  assert.equal(gemini.type, "password");
+  assert.equal(element(harness, "#unsaved-indicator").classList.contains("hidden"), true);
 });
 
 test("provider switching preserves raw drafts and never updates before explicit Save", async () => {
   const harness = await createHarness();
-  const apiKey = element<HTMLInputElement>(harness, "#api-key");
+  const apiKey = element<HTMLInputElement>(harness, "#api-key-gemini");
 
   apiKey.value = "  unsaved-gemini  ";
   editCustomDraft(harness, {
@@ -284,7 +307,7 @@ test("provider switching preserves raw drafts and never updates before explicit 
   assert.equal(apiKey.value, "  unsaved-gemini  ");
   assert.equal(harness.runtime.updateCalls.length, 0);
   selectProvider(harness, "custom");
-  assert.equal(apiKey.value, "  unsaved-custom  ");
+  assert.equal(element<HTMLInputElement>(harness, "#api-key-custom").value, "  unsaved-custom  ");
   assert.equal(element<HTMLInputElement>(harness, "#custom-model").value, "  unsaved-model  ");
   assert.equal(
     element<HTMLInputElement>(harness, "#custom-url").value,
@@ -313,7 +336,7 @@ test("invalid Custom URL retains raw drafts and avoids permission and settings w
   assert.equal(harness.runtime.updateCalls.length, 0);
   selectProvider(harness, "gemini");
   selectProvider(harness, "custom");
-  assert.equal(element<HTMLInputElement>(harness, "#api-key").value, "  invalid-url-key  ");
+  assert.equal(element<HTMLInputElement>(harness, "#api-key-custom").value, "  invalid-url-key  ");
   assert.equal(element<HTMLInputElement>(harness, "#custom-model").value, "  invalid-url-model  ");
   assert.equal(
     element<HTMLInputElement>(harness, "#custom-url").value,
@@ -344,14 +367,14 @@ test("permission denial retains raw drafts and avoids settings writes", async ()
   }]);
   selectProvider(harness, "gemini");
   selectProvider(harness, "custom");
-  assert.equal(element<HTMLInputElement>(harness, "#api-key").value, "  denied-key  ");
+  assert.equal(element<HTMLInputElement>(harness, "#api-key-custom").value, "  denied-key  ");
   assert.equal(element<HTMLInputElement>(harness, "#custom-model").value, "  denied-model  ");
 });
 
 test("pending Save locks provider edits, ignores overlap, and preserves drafts after an unsuccessful response", async () => {
   const harness = await createHarness();
   const provider = element<HTMLSelectElement>(harness, "#provider");
-  const apiKey = element<HTMLInputElement>(harness, "#api-key");
+  const apiKey = element<HTMLInputElement>(harness, "#api-key-gemini");
   const model = element<HTMLSelectElement>(harness, "#model");
   const customModel = element<HTMLInputElement>(harness, "#custom-model");
   const customUrl = element<HTMLInputElement>(harness, "#custom-url");
@@ -380,7 +403,7 @@ test("pending Save locks provider edits, ignores overlap, and preserves drafts a
   await waitFor(() => !save.disabled, "controls after unsuccessful save");
   assert.equal(toastText(harness), "Failed to save settings: storage failed");
   selectProvider(harness, "custom");
-  assert.equal(apiKey.value, "  pending-custom  ");
+  assert.equal(element<HTMLInputElement>(harness, "#api-key-custom").value, "  pending-custom  ");
   assert.equal(customModel.value, "  pending-model  ");
   assert.equal(customUrl.value, "https://pending.example.test/v1/chat/completions");
   selectProvider(harness, "gemini");
@@ -389,7 +412,7 @@ test("pending Save locks provider edits, ignores overlap, and preserves drafts a
 
 test("runtime rejection preserves raw drafts and re-enables provider controls", async () => {
   const harness = await createHarness();
-  const apiKey = element<HTMLInputElement>(harness, "#api-key");
+  const apiKey = element<HTMLInputElement>(harness, "#api-key-gemini");
   const save = element<HTMLButtonElement>(harness, "#save-btn");
   apiKey.value = "  retry-gemini  ";
 
@@ -411,7 +434,7 @@ for (const failureKind of ["response", "exception"] as const) {
     settings.summary.vertexApiKey = "saved-summary-vertex";
     settings.summary.openaiApiKey = "saved-summary-openai";
     settings.summary.anthropicApiKey = "saved-summary-anthropic";
-    settings.summary.codexModel = "preserved-native-model";
+    settings.summary.claudeModel = "preserved-native-model";
     const harness = await createHarness({}, settings);
     const drafts: Record<ProviderId, string> = {
       gemini: "  draft-gemini  ",
@@ -422,7 +445,7 @@ for (const failureKind of ["response", "exception"] as const) {
     };
     for (const providerId of Object.keys(drafts) as ProviderId[]) {
       selectProvider(harness, providerId);
-      element<HTMLInputElement>(harness, "#api-key").value = drafts[providerId];
+      element<HTMLInputElement>(harness, `#api-key-${providerId}`).value = drafts[providerId];
     }
     const summaryGemini = element<HTMLInputElement>(harness, "#summary-gemini-api-key");
     const summaryVertex = element<HTMLInputElement>(harness, "#summary-vertex-api-key");
@@ -476,13 +499,13 @@ for (const failureKind of ["response", "exception"] as const) {
     }
     for (const providerId of Object.keys(drafts) as ProviderId[]) {
       selectProvider(harness, providerId);
-      assert.equal(element<HTMLInputElement>(harness, "#api-key").value, drafts[providerId]);
+      assert.equal(element<HTMLInputElement>(harness, `#api-key-${providerId}`).value, drafts[providerId]);
     }
     assert.equal(summaryGemini.value, "pending-summary-gemini");
     assert.equal(summaryVertex.value, "pending-summary-vertex");
     click(harness, "#save-btn");
     await waitFor(() => harness.runtime.updateCalls.length === 2, "retry after detailed failure");
-    assert.equal(harness.runtime.updateCalls[1].settings.summary.codexModel, "preserved-native-model");
+    assert.equal(harness.runtime.updateCalls[1].settings.summary.claudeModel, "preserved-native-model");
     harness.runtime.updateCalls[1].respond({ ok: false, error: "" });
     await waitFor(() => !save.disabled, "controls after retry failure");
   });
@@ -503,7 +526,7 @@ test("save failures without meaningful or safely redacted detail keep the generi
   await waitFor(() => !save.disabled, "controls after empty exception");
   assert.equal(toastText(harness), "Failed to save settings");
 
-  element<HTMLInputElement>(harness, "#api-key").value = "a+b";
+  element<HTMLInputElement>(harness, "#api-key-gemini").value = "a+b";
   click(harness, "#save-btn");
   await waitFor(() => harness.runtime.updateCalls.length === 3, "short credential failure");
   harness.runtime.updateCalls[2].respond({ ok: false, error: "Rejected key a%2Bb" });
@@ -513,19 +536,19 @@ test("save failures without meaningful or safely redacted detail keep the generi
 
 test("successful Save normalizes every provider draft without overwriting pending summary edits", async () => {
   const harness = await createHarness();
-  const apiKey = element<HTMLInputElement>(harness, "#api-key");
+  const apiKey = element<HTMLInputElement>(harness, "#api-key-gemini");
   const model = element<HTMLSelectElement>(harness, "#model");
 
   apiKey.value = "  draft-gemini  ";
   model.value = "gemini-pro-latest";
   selectProvider(harness, "vertex");
-  apiKey.value = "  draft-vertex  ";
+  element<HTMLInputElement>(harness, "#api-key-vertex").value = "  draft-vertex  ";
   model.value = "gemini-4-neon";
   selectProvider(harness, "openai");
-  apiKey.value = "  draft-openai  ";
+  element<HTMLInputElement>(harness, "#api-key-openai").value = "  draft-openai  ";
   model.value = "gpt-6.2-astra";
   selectProvider(harness, "anthropic");
-  apiKey.value = "  draft-anthropic  ";
+  element<HTMLInputElement>(harness, "#api-key-anthropic").value = "  draft-anthropic  ";
   model.value = "claude-fable-5-2";
   editCustomDraft(harness, {
     apiKey: "  draft-custom  ",
@@ -575,7 +598,7 @@ test("successful Save normalizes every provider draft without overwriting pendin
   };
   for (const providerId of Object.keys(expected) as ProviderId[]) {
     selectProvider(harness, providerId);
-    assert.equal(apiKey.value, expected[providerId].apiKey);
+    assert.equal(element<HTMLInputElement>(harness, `#api-key-${providerId}`).value, expected[providerId].apiKey);
     if (providerId === "custom") {
       assert.equal(
         element<HTMLInputElement>(harness, "#custom-model").value,

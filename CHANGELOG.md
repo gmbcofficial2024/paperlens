@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.2.0
+
+- Explain a translated paragraph on demand. Choose its provider and model independently and review terms and sentence highlights inline.
+- Manage credentials once per provider in Settings. Existing distinct summary keys remain available until cleared.
+- Support Vertex AI service account JSON for translation, paragraph explanations and summaries. Signing keys stay in the browser profile. Registered accounts take priority over legacy Vertex API keys.
+- Add Gemini Helium, GPT-6.3 Astra and GPT-6.1 Terra, and preserve explicit Terra selections. Shared Releases continue to fix only the Gemini API model to `gemini-flash-latest`.
+- Remove Codex CLI summaries from the extension and native host. Previous Codex selections pause automatic summaries until a new provider is chosen and automatic generation is enabled again. The four APIs and optional Claude CLI remain available.
+
 ## 2.1.0
 
 - Document how to keep technical terms in English using **Additional Translation Instructions** and **Terminology Glossary** in the bundled installation guide.

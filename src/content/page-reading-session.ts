@@ -1,5 +1,5 @@
 import { sendRuntimeMessage } from "../shared/messages";
-import type { ExtensionSettings } from "../shared/types";
+import type { ExplanationConfig, ExtensionSettings } from "../shared/types";
 import {
   collectBrowserPlainTextSummarySection,
   serializeSummaryDocument,
@@ -33,6 +33,7 @@ export interface PageReadingStatus extends TranslationSessionStatus {
 }
 
 export interface PageReadingSession {
+  setExplanationConfig(config: ExplanationConfig): void;
   toggleTranslation(): Promise<void>;
   stopTranslation(): void;
   summarize(): Promise<void>;
@@ -299,6 +300,7 @@ export function createPageReadingSession(
   };
 
   return {
+    setExplanationConfig: config => translationSession.setExplanationConfig(config),
     toggleTranslation: () => {
       ensureObserver();
       syncSummaryHud();

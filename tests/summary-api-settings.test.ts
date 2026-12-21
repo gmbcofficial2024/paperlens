@@ -22,7 +22,7 @@ test("API summary settings roundtrip and migrate current presets without alterin
     assert.equal(settings.summary.anthropicModel, "claude-opus-5-5");
     assert.equal(settings.summary.openaiApiKey, "synthetic-summary-openai-key");
     assert.equal(settings.summary.anthropicApiKey, "synthetic-summary-anthropic-key");
-    assert.equal(settings.summary.codexModel, "private-codex-v7");
+    assert.equal("codexModel" in settings.summary, false);
     assert.equal(settings.summary.claudeModel, "private-claude-v7");
     assert.equal(settings.currentProvider, "vertex");
     assert.deepEqual(mergeSettings(settings), settings);

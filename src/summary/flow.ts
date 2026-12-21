@@ -39,7 +39,7 @@ export async function requestSummaryOnce(
 
 export interface SummaryProviderAdapters {
   native(
-    provider: "codex" | "claude",
+    provider: "claude",
     prompt: string,
   ): Promise<SummaryResult>;
   api(
@@ -49,12 +49,13 @@ export interface SummaryProviderAdapters {
 }
 
 export function dispatchSummaryProviderOnce(
-  provider: SummaryProviderId,
+  provider: SummaryProviderId | null,
   prompt: string,
   adapters: SummaryProviderAdapters,
 ): Promise<SummaryResult> {
   switch (provider) {
-    case "codex":
+    case null:
+      throw new Error("설정의 Paper & Article Summary에서 요약 제공자를 선택하고 저장하세요.");
     case "claude":
       return adapters.native(provider, prompt);
     case "gemini":

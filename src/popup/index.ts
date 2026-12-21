@@ -86,9 +86,12 @@ async function init() {
     const ps = settingsRes.settings.providerSettings[settingsRes.settings.currentProvider];
     const model = ps.model || provider.defaultModel;
     const hasKey = settingsRes.hasKey ?? Boolean(ps.apiKey?.trim());
-    providerInfo.textContent = `${provider.name} / ${model} / Summary: ${settingsRes.settings.summary.provider}`;
+    providerInfo.textContent = `${provider.name} / ${model} / Summary: ${settingsRes.settings.summary.provider ?? "설정 필요"}`;
     if (!hasKey && provider.requiresApiKey) {
-      keyWarningText.textContent = `${provider.name} API 키가 아직 설정되지 않았습니다.`;
+      keyWarningText.textContent = provider.id === "vertex"
+        ? "Vertex AI 서비스 계정 JSON을 등록하세요."
+        : `${provider.name} API 키가 아직 설정되지 않았습니다.`;
+      if (provider.id === "vertex") setupKeyBtn.textContent = "설정에서 JSON 등록";
       keyWarning.classList.remove("hidden");
     } else {
       keyWarning.classList.add("hidden");

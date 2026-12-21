@@ -1,25 +1,42 @@
 # Current PaperLens models
 
-Official model guidance checked on 2026-11-23. These are PaperLens's available presets, not a promise of access for every API account.
+Checked against provider documentation on 2026-12-21. These presets cover text translation, paragraph explanations and article summaries. Availability depends on the account, project and endpoint.
 
 | Provider | Available models | PaperLens default |
 |---|---|---|
-| Google Gemini API | Shared Release: `gemini-flash-latest` (Source builds also list `gemini-4-carbon`, `gemini-4-neon`, `gemini-4-hydrogen`, `gemini-pro-latest`, `gemini-flash-lite-latest`) | Gemini Flash Latest |
-| Vertex AI | `gemini-4-carbon`, `gemini-4-neon`, `gemini-4-hydrogen`, `gemini-3.8-flash`, `gemini-3.5-flash-lite` | Gemini 4 Hydrogen |
-| OpenAI | `gpt-6.2-astra`, `gpt-6.2-sol`, `gpt-6-luna` | GPT-6.2 Sol |
-| Anthropic | `claude-fable-5-2`, `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5` | Claude Sonnet 5.5 |
+| [Google Gemini API](https://aistudio.google.com/docs/models) in shared Releases | `gemini-flash-latest` | Gemini Flash Latest |
+| Google Gemini API in source builds | All six explicit Google IDs in the Vertex AI row plus `gemini-pro-latest`, `gemini-flash-latest`, `gemini-flash-lite-latest` | Gemini Flash Latest |
+| [Vertex AI](https://docs.cloud.google.com/gemini/platform/models/google-models) | `gemini-4-carbon`, `gemini-4-neon`, `gemini-helium`, `gemini-4-hydrogen`, `gemini-3.8-flash`, `gemini-3.5-flash-lite` | Gemini Hydrogen |
+| [OpenAI](https://developers.openai.com/api/docs/models) | `gpt-6.3-astra`, `gpt-6.2-astra`, `gpt-6.2-sol`, `gpt-6.1-terra`, `gpt-6-luna` | GPT-6.2 Sol |
+| [Anthropic](https://platform.claude.com/docs/en/models/overview) | `claude-fable-5-2`, `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5` | Claude Sonnet 5.5 |
 | Custom OpenAI-compatible server | Model ID supplied by that server | User supplied |
-| Native Codex summary | Suggestions: `gpt-6.2-astra`, `gpt-6.2-sol`, `gpt-6-luna`; custom CLI model ID allowed | `gpt-6.2-sol` |
-| Native Claude summary | Current Anthropic IDs above and rolling CLI aliases; custom CLI model ID allowed | `opus` |
+| Native Claude summary | Anthropic IDs above, rolling aliases or a custom CLI model ID | `opus` |
 
-Hydrogen, Sol, and Sonnet are PaperLens's balance of cost, latency, and translation quality. Choose another listed model when appropriate (`gemini-3.8-flash` and `gemini-3.5-flash-lite` remain available on Vertex AI for lower-cost Flash tiers); only the Gemini API model is fixed in shared Releases. Custom servers have their own model catalog, so use the model ID advertised by your server.
+The new options keep the existing defaults. To try [Gemini Helium](https://aistudio.google.com/docs/models/gemini-helium) in a shared Release, select **Google Vertex AI**. Google controls which version the Gemini API's `latest` aliases resolve to. Custom servers have their own model catalog, so use the ID advertised by your server.
 
-The **Paper & Article Summary** panel supports Gemini, Vertex, OpenAI and Anthropic APIs, plus optional Codex/Claude CLIs. Each API can use a summary-specific key and model. A blank override uses the same provider's saved translation setting, then its default model when no model is saved. Keys never fall back across providers. OpenAI and Anthropic summary model presets and recognized migrations use the same catalog as translation.
+Enter credentials in **API Providers** and select a provider and model for each feature in **Providers & Models**. Features share one credential per provider. Choose a Google Cloud service account JSON file for Vertex AI. Custom translation and explanation models use the same custom endpoint.
 
-Native model suggestions do not restrict custom IDs or CLI aliases. Current Claude Code on the Anthropic API resolves `opus` to Opus 5.5, `sonnet` to Sonnet 5.5, `haiku` to Haiku 5.5, and `fable` to Fable 5.2 (mappings depend on the CLI version, provider, and environment overrides). Account access is separate from model selection. [OpenAI Docs: Codex models](https://developers.openai.com/codex/models), [Claude Code model configuration](https://code.claude.com/docs/en/model-config).
+The **Paragraph Explanations** row has its own provider and model choices for Gemini, Vertex AI, OpenAI, Anthropic and custom OpenAI-compatible servers. A profile without explanation settings starts with its existing translation provider. Preset models start at the provider default. A custom endpoint starts with its existing model ID. The shared Release fixes Gemini explanations to `gemini-flash-latest`.
 
-Known older presets migrate without switching providers or moving keys: Vertex `gemini-3.1-pro-preview` and `gemini-2.5-pro` migrate to `gemini-4-neon`, `gemini-4-argon` migrates to `gemini-4-carbon`, earlier Vertex Flash (`3.5`/`3.6`/`3.7`) stays in the economical Flash tier at `gemini-3.8-flash`, OpenAI `gpt-6-astra` becomes `gpt-6.2-astra` and `gpt-6.1-sol`/`gpt-6.1-terra`/5.6 Sol become `gpt-6.2-sol` while 5.6 Luna becomes `gpt-6-luna`, Anthropic Fable 5.1 becomes Fable 5.2, Opus 4.8 becomes Opus 5.5, Sonnet 5 becomes Sonnet 5.5, and Haiku 4.5 becomes Haiku 5.5. Earlier recognized aliases use the corresponding current tier. Former native Codex defaults (`gpt-5.5`, `gpt-6.1-sol`) migrate to `gpt-6.2-sol`; other explicit native models and custom-server settings are retained. An existing low-cost Flash, Flash-Lite, or Haiku selection stays in that tier.
+The **Paper & Article Summary** row supports Gemini, Vertex, OpenAI and Anthropic APIs, plus the optional Claude CLI. Choose a separate model or reuse the same provider's saved translation model. If no translation model is saved for that provider, its default applies. Older profiles with a distinct summary key retain it under **API Providers → Existing summary keys**. Clearing the key there and saving switches summaries to the provider's main key. Keys never fall back across providers. OpenAI and Anthropic summary model presets and recognized migrations use the same catalog as translation.
 
-OpenAI requests remain tool-free Chat Completions: `gpt-6.2-astra` and `gpt-6.2-sol` use `reasoning_effort: "low"` without sampling parameters; `gpt-6-luna` uses `reasoning_effort: "none"` with the existing temperature. Anthropic `claude-sonnet-5-5` uses `between_tools` thinking (no up-front thinking in tool-free requests), `claude-haiku-5-5` disables thinking (`thinking.type = "disabled"`) for low-latency throughput, and Opus 5.5 / Fable 5.2 use their default adaptive thinking. [OpenAI migration guidance](https://developers.openai.com/api/docs/guides/latest-model), [Anthropic models](https://platform.claude.com/docs/en/models/overview), [Anthropic thinking](https://platform.claude.com/docs/en/build-with-claude/thinking).
+Native model suggestions do not restrict custom IDs or CLI aliases. Current Claude Code on the Anthropic API resolves `opus` to Opus 5.5, `sonnet` to Sonnet 5.5, `haiku` to Haiku 5.5, and `fable` to Fable 5.2 (mappings depend on the CLI version, provider, and environment overrides). Account access is separate from model selection. [Claude Code model configuration](https://code.claude.com/docs/en/model-config).
 
-Vertex uses the existing API-key Express `generateContent` endpoint. Gemini 4 models (`gemini-4-carbon`, `gemini-4-neon`, `gemini-4-hydrogen`) pass `generationConfig.thinkingConfig.thinkingLevel = "LOW"` without sampling fields or deprecated `thinkingBudget`; `gemini-3.8-flash` and `gemini-3.5-flash-lite` keep standard request payloads. Express support tables and newer examples are not fully aligned across accounts; exact Gemini 4 access on this endpoint has not been verified with a live account. This release validates request construction and migration without paid API calls. [Google Gemini 4 documentation](https://docs.cloud.google.com/vertex-ai/generative-ai/docs/models), [Express REST reference](https://docs.cloud.google.com/gemini-enterprise-agent-platform/reference/express-mode/api-reference), [Google's current API-key guidance](https://github.com/google/skills/blob/main/skills/cloud/gemini-api/SKILL.md).
+## Updating saved selections
+
+PaperLens preserves each provider's credentials and keeps explicitly selected current IDs, including GPT-6.2 Astra and Gemini Hydrogen. Shared Releases always use Flash Latest for the Gemini API.
+
+- OpenAI API presets migrate `gpt-6-astra` to `gpt-6.3-astra`, earlier Sol presets to `gpt-6.2-sol`, `gpt-5.6-terra` to `gpt-6.1-terra` and `gpt-5.6-luna` to `gpt-6-luna`. If an older version already saved Sol in place of Terra, select Terra again for the desired feature.
+- Gemini Argon migrates to Carbon. Vertex 3.1 Pro Preview and 2.5 Pro migrate to Neon. Older Vertex Flash presets move to 3.8 Flash and Flash-Lite presets to 3.5 Flash-Lite.
+- Anthropic Fable 5.1 migrates to Fable 5.2, Opus 4.8 to Opus 5.5, Sonnet 5 to Sonnet 5.5 and Haiku 4.5 to Haiku 5.5.
+- PaperLens 2.2.0 removes Codex CLI summaries. A former Codex selection leaves the summary provider unset and turns off automatic summaries. Choose and save a new provider to resume. Claude CLI and custom-server settings are retained.
+
+## Request behavior
+
+Vertex uses the JSON file's project ID with the [global endpoint](https://cloud.google.com/vertex-ai/generative-ai/docs/learn/locations) for `generateContent` and `streamGenerateContent`. The extension signs a [service account assertion](https://developers.google.com/identity/protocols/oauth2/service-account) and uses a short-lived OAuth bearer token. This selection overrides all existing Vertex API keys until removed. Existing keys use the [Express endpoint](https://docs.cloud.google.com/gemini-enterprise-agent-platform/reference/express-mode/api-reference) when no JSON is registered. Model access on Express can differ from project-based access.
+
+On both Google APIs, Carbon, Neon, [Helium](https://docs.cloud.google.com/gemini/platform/models/guides/gemini-helium) and Hydrogen use `thinkingLevel` set to `LOW`. Flash, Flash-Lite and rolling aliases use the provider's defaults.
+
+PaperLens uses tool-free Chat Completions for OpenAI. Both Astra versions, Sol and [Terra](https://developers.openai.com/api/docs/models/gpt-6.1-terra) use low reasoning effort and omit sampling fields. Luna uses no reasoning and a temperature of 0.3. See the [GPT-6.3 Astra model reference](https://developers.openai.com/api/docs/models/gpt-6.3-astra).
+
+For [Anthropic thinking](https://platform.claude.com/docs/en/build-with-claude/thinking), Sonnet 5.5 uses `between_tools`, Haiku 5.5 uses `disabled`, and Opus 5.5 and Fable 5.2 retain their adaptive defaults.

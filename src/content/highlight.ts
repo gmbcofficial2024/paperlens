@@ -283,7 +283,7 @@ export function enableCrossHighlight(): void {
 
 function getSentenceSpan(e: Event): HTMLElement | null {
   const el = e.target as HTMLElement;
-  if (!el?.closest) return null;
+  if (!el?.closest || el.closest("[data-paperlens-ui='explanation']")) return null;
   const span = el.closest<HTMLElement>("." + SENTENCE_CLASS);
   if (span || !canHighlight() || !(e instanceof MouseEvent)) return span;
   const pairId = el.closest("[data-paperlens-pair]")?.getAttribute("data-paperlens-pair");
@@ -365,7 +365,7 @@ function onDocumentClick(e: Event): void {
   if (!target?.closest) return;
 
   // Never intercept interactive publisher controls like citation links or buttons.
-  if (target.closest("a, button, input, select, textarea, #paperlens-token-widget")) return;
+  if (target.closest("a, button, input, select, textarea, #paperlens-token-widget, [data-paperlens-ui='explanation']")) return;
 
   // Keep current pin intact while the user clicks a text selection rather than toggling.
   const selectionText = typeof window !== "undefined" ? window.getSelection?.()?.toString()?.trim() : "";

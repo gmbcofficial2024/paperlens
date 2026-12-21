@@ -6,12 +6,14 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test, { after, before } from "node:test";
 import { runInNewContext } from "node:vm";
+import { PROVIDERS } from "../src/shared/providers";
 
 const SETTINGS_KEY = "paperlens_settings_v1";
 const GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest";
 const TRANSLATION_KEY = "synthetic-gemini-translation-key";
 const SUMMARY_KEY = "synthetic-gemini-summary-key";
 const translation = { translation: "Translated evidence.", alignment: [] };
+const explanation = "## 문단의 흐름\n기준값과 나중 값을 비교한 문단입니다.";
 let outputDir: string;
 let workerSource: string;
 
@@ -112,8 +114,16 @@ function loadWorker(stored: ReturnType<typeof legacySettings>) {
       const streamed = url.includes("streamGenerateContent");
       const google = url.includes("googleapis.com/");
       const anthropic = url === "https://api.anthropic.com/v1/messages";
+      if (body.stream && !google) {
+        const events = anthropic ? [
+          {type: "content_block_delta", delta: {type: "text_delta", text: explanation}},
+          {type: "message_stop"},
+        ] : [{choices: [{delta: {content: explanation}, finish_reason: "stop"}]}];
+        const chunks = events.map(event => "data: " + JSON.stringify(event) + "\n\n").join("");
+        return new Response(chunks + (anthropic ? "" : "data: [DONE]\n\n"), {headers: {"Content-Type": "text/event-stream"}});
+      }
       const text = streamed
-        ? JSON.stringify({ paragraphs: [translation] })
+        ? body.generationConfig?.responseMimeType ? JSON.stringify({ paragraphs: [translation] }) : explanation
         : body.generationConfig?.responseMimeType === "application/json" || !google
           ? JSON.stringify(translation)
           : "API summary retained.";
@@ -154,7 +164,7 @@ function loadWorker(stored: ReturnType<typeof legacySettings>) {
       try {
         port.onMessage.emit(message);
         const deadline = performance.now() + 2_000;
-        while (!sent.some(item => ["stream-done", "stream-section-done", "stream-error"].includes(item.type))) {
+        while (!sent.some(item => ["stream-done", "stream-section-done", "stream-explanation-done", "stream-error"].includes(item.type))) {
           assert.ok(performance.now() < deadline, "worker stream must finish");
           await new Promise(resolve => setTimeout(resolve, 5));
         }
@@ -212,6 +222,63 @@ function assertOtherProviderRequest(request: CapturedRequest, provider: Exclude<
     /synthetic-gemini-(?:translation|summary)-key/);
 }
 
+for (const [provider, model] of [
+  ["gemini", "gemini-pro-latest"], ["vertex", "gemini-3.8-flash"], ["openai", "gpt-6-luna"],
+  ["vertex", "gemini-helium"], ["openai", "gpt-6.3-astra"], ["openai", "gpt-6.1-terra"],
+  ["anthropic", "claude-haiku-5-5"], ["custom", "custom-explainer"],
+] as const) {
+  test(`packaged explanation uses only the selected ${provider} model (${model}) and credentials`, async () => {
+    const stored = {
+      ...legacySettings(provider === "gemini" ? "openai" : "gemini", "claude"),
+      explanation: {provider, models: {[provider]: model}},
+    };
+    const worker = loadWorker(stored);
+    try {
+      const {settings} = await worker.message({type: "settings/get"}, true);
+      assert.doesNotMatch(JSON.stringify(settings), /synthetic-.*key|custom.example/);
+      assert.equal(settings.explanation, undefined);
+      assert.notEqual(settings.translationConfigKey, settings.explanationConfig.key);
+      const request = {type: "stream/explain", text: "It fell by 42%.", previous: "Monday was the baseline.",
+        configurationKey: settings.explanationConfig.key};
+      const stale = await worker.stream({...request, configurationKey: "a".repeat(64)});
+      assert.match(stale.at(-1).error, /settings changed/i);
+      assert.equal(worker.requests.length, 0);
+      const result = await worker.stream(request);
+      assert.equal(result.at(-1).type, "stream-explanation-done", JSON.stringify(result));
+      assert.equal(result.at(-1).fullText, explanation);
+      assert.equal(result[0].delta, explanation);
+      assert.equal(worker.requests.length, 1);
+      assert.equal(worker.nativeRequests.length, 0);
+      const sent = worker.requests[0];
+      if (provider === "gemini") {
+        assertGeminiRequest(sent, TRANSLATION_KEY, true);
+        assert.deepEqual(result.at(-1).usage, {inputTokens: 4, outputTokens: 2});
+      } else if (provider === "vertex") {
+        assert.ok(sent.url.endsWith(model + ":streamGenerateContent?key=" + stored.providerSettings.vertex.apiKey + "&alt=sse"));
+      } else {
+        assertOtherProviderRequest(sent, provider, {...stored.providerSettings[provider], model});
+      }
+      const {body} = sent;
+      assert.equal(body.response_format, undefined);
+      assert.equal(body.generationConfig?.responseMimeType, undefined);
+      assert.deepEqual(JSON.parse(body.contents?.[0].parts[0].text ?? body.messages.at(-1).content),
+        {paragraph: request.text, previous: request.previous, readerPreferences: stored.customPrompt});
+    } finally { worker.dispose(); }
+  });
+}
+
+test("missing explanation key cannot silently use another provider or a summary key", async () => {
+  const stored = {...legacySettings("openai"), explanation: {provider: "gemini", models: {}}};
+  stored.providerSettings.gemini.apiKey = "";
+  const worker = loadWorker(stored);
+  try {
+    const {settings} = await worker.message({type: "settings/get"}, true);
+    const result = await worker.stream({type: "stream/explain", text: "An observation.", configurationKey: settings.explanationConfig.key});
+    assert.match(result.at(-1).error, /Gemini API key/);
+    assert.equal(worker.requests.length, 0);
+  } finally { worker.dispose(); }
+});
+
 test("tab-hosted options page can read saved credentials and persist settings in the packaged worker", async () => {
   const stored = legacySettings("gemini");
   const worker = loadWorker(stored);
@@ -233,7 +300,7 @@ test("tab-hosted options page can read saved credentials and persist settings in
     assert.equal(reopened.settings.providerSettings.openai.apiKey, stored.providerSettings.openai.apiKey);
     assert.equal(reopened.settings.providerSettings.anthropic.model, "claude-opus-5-5");
     assert.equal(reopened.settings.providerSettings.anthropic.apiKey, stored.providerSettings.anthropic.apiKey);
-    assert.equal(reopened.settings.summary.codexModel, "gpt-6.2-sol");
+    assert.equal("codexModel" in reopened.settings.summary, false);
     assert.deepEqual(reopened.settings.providerSettings.custom, stored.providerSettings.custom);
     assert.equal(worker.requests.length, 0);
   } finally { worker.dispose(); }
@@ -340,44 +407,52 @@ test("distribution worker cannot substitute foreign credentials when Gemini cred
   } finally { worker.dispose(); }
 });
 
-for (const provider of ["codex", "claude"] as const) {
-  test(`distribution worker preserves the ${provider} native summary route without an API request`, async () => {
-    const worker = loadWorker(legacySettings("vertex", provider));
-    try {
-      const response = await worker.message({ type: "summary/generate", articleText: "Independent evidence." });
-      assert.equal(response.ok, true);
-      assert.equal(response.result.summary, "Native summary retained.");
-      assert.equal(worker.requests.length, 0);
-      assert.equal(worker.nativeRequests.length, 1);
-      assert.equal(worker.nativeRequests[0].host, "com.paperlens.summary_host");
-      assert.equal(worker.nativeRequests[0].request.provider, provider);
-      assert.equal(worker.nativeRequests[0].request.codexModel, "gpt-6.2-sol");
-      assert.equal(worker.nativeRequests[0].request.claudeModel, "opus");
-      assert.doesNotMatch(JSON.stringify(worker.nativeRequests), /synthetic-.*-key/);
-    } finally { worker.dispose(); }
-  });
-}
-
-test("distribution worker preserves an explicit native Codex model independently of API migrations", async () => {
-  const stored = legacySettings("openai", "codex");
-  stored.summary.codexModel = "private-codex-model-v7";
+test("distribution worker sends only Claude settings to the native host", async () => {
+  const stored = legacySettings("vertex", "claude");
+  stored.summary.claudeModel = "custom-claude-model";
   const worker = loadWorker(stored);
   try {
     const response = await worker.message({ type: "summary/generate", articleText: "Independent evidence." });
     assert.equal(response.ok, true);
+    assert.equal(response.result.summary, "Native summary retained.");
     assert.equal(worker.requests.length, 0);
     assert.equal(worker.nativeRequests.length, 1);
-    assert.equal(worker.nativeRequests[0].request.codexModel, "private-codex-model-v7");
+    const { host, request } = worker.nativeRequests[0];
+    assert.equal(host, "com.paperlens.summary_host");
+    assert.equal(request.provider, "claude");
+    assert.equal(request.claudeModel, "custom-claude-model");
+    assert.equal("codexModel" in request, false);
     assert.doesNotMatch(JSON.stringify(worker.nativeRequests), /synthetic-.*-key/);
   } finally { worker.dispose(); }
 });
 
-for (const [provider, models] of [
-  ["vertex", ["gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite"]],
-  ["openai", ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-luna"]],
-  ["anthropic", ["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]],
-] as const) {
-  for (const model of models) {
+test("former Codex profiles keep settings and make no summary request until a new provider is saved", async () => {
+  const stored = legacySettings("openai", "codex");
+  stored.summary.autoGenerate = true;
+  const worker = loadWorker(stored);
+  try {
+    const { settings } = await worker.message({ type: "settings/get" });
+    assert.equal(settings.summary.provider, null);
+    assert.equal(settings.summary.autoGenerate, false);
+    assert.equal("codexModel" in settings.summary, false);
+    assert.equal(settings.providerSettings.openai.apiKey, stored.providerSettings.openai.apiKey);
+    const request = { type: "summary/generate", articleText: "Independent evidence." };
+    const blocked = await worker.message(request);
+    assert.equal(blocked.ok, false);
+    assert.match(blocked.error, /Paper & Article Summary/);
+    assert.equal(worker.requests.length, 0);
+    assert.equal(worker.nativeRequests.length, 0);
+    settings.summary.provider = "openai";
+    assert.equal((await worker.message({ type: "settings/update", settings })).ok, true);
+    assert.equal((await worker.message(request)).ok, true);
+    assert.equal(worker.requests.length, 1);
+    assert.equal(worker.requests[0].url, "https://api.openai.com/v1/chat/completions");
+    assert.equal(worker.nativeRequests.length, 0);
+  } finally { worker.dispose(); }
+});
+
+for (const provider of ["vertex", "openai", "anthropic"] as const) {
+  for (const { id: model } of PROVIDERS[provider].models) {
     test(`distribution worker retains explicit ${model} and uses its own provider credential`, async () => {
       const stored = legacySettings(provider);
       stored.providerSettings[provider].model = model;
@@ -388,7 +463,7 @@ for (const [provider, models] of [
         assert.equal(worker.requests.length, 1);
         assertOtherProviderRequest(worker.requests[0], provider, stored.providerSettings[provider]);
         if (provider === "vertex") {
-          if (model.startsWith("gemini-4-")) {
+          if (model === "gemini-helium" || model.startsWith("gemini-4-")) {
             assert.deepEqual(worker.requests[0].body.generationConfig.thinkingConfig, { thinkingLevel: "LOW" });
           } else {
             assert.equal("thinkingConfig" in worker.requests[0].body.generationConfig, false);

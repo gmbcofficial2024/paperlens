@@ -2,58 +2,45 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>PaperLens Settings</title>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
+    html { scroll-padding-top: 88px; }
     body {
-      background:
-        linear-gradient(180deg, #fbfdfb 0%, #f4f8f5 100%),
-        repeating-linear-gradient(90deg, rgba(35, 129, 76, 0.04) 0 1px, transparent 1px 22px);
-      color: #17231c;
-      font-family: ui-sans-serif, "Segoe UI", system-ui, sans-serif;
-      font-size: 14px;
-      line-height: 1.5;
-      margin: 0;
-      padding: 28px;
+      background: #f4f7f5;
+      color: #182e24;
+      font: 14px/1.5 "Segoe UI", system-ui, sans-serif;
+      padding: 0 24px 28px;
     }
-    .shell {
-      margin: 0 auto;
-      max-width: 780px;
-    }
+    .shell { margin: 0 auto; max-width: 890px; }
     .page-header {
-      align-items: end;
+      align-items: center;
+      background: #f4f7f5;
       display: flex;
-      justify-content: space-between;
-      gap: 24px;
-      margin-bottom: 18px;
-    }
-    .eyebrow {
-      color: #23814c;
-      font-size: 11px;
-      font-weight: 850;
-      letter-spacing: 0.09em;
-      margin-bottom: 6px;
-      text-transform: uppercase;
+      gap: 14px;
+      padding: 18px 0;
+      position: sticky;
+      top: 0;
+      z-index: 1;
     }
     h1 {
-      font-size: 28px;
-      font-weight: 850;
-      letter-spacing: 0;
-      line-height: 1.15;
+      align-items: center;
+      display: flex;
+      font-size: 21px;
+      font-weight: 700;
+      gap: 8px;
+      letter-spacing: -0.5px;
+      margin-right: auto;
     }
-    .header-copy {
-      color: #66726b;
-      font-size: 13px;
-      margin-top: 7px;
-      max-width: 560px;
-    }
+    h1 span { color: #53675c; font-weight: 400; }
     .panel {
-      background: rgba(255, 255, 255, 0.86);
-      border: 1px solid rgba(49, 92, 67, 0.15);
-      border-radius: 9px;
-      box-shadow: 0 14px 34px rgba(17, 35, 25, 0.07);
-      margin-bottom: 14px;
-      padding: 18px;
+      background: white;
+      border: 1px solid #d6e1db;
+      border-radius: 12px;
+      box-shadow: 0 3px 8px rgba(17, 35, 25, 0.035);
+      margin-bottom: 16px;
+      padding: 20px 24px;
     }
     .panel-header {
       align-items: start;
@@ -64,14 +51,14 @@
     }
     h2 {
       color: #17231c;
-      font-size: 16px;
-      font-weight: 850;
+      font-size: 18px;
+      font-weight: 700;
       letter-spacing: 0;
       line-height: 1.25;
       margin: 0;
     }
     .panel-note {
-      color: #738078;
+      color: #52665a;
       font-size: 12px;
       margin-top: 4px;
     }
@@ -80,6 +67,7 @@
       gap: 14px;
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
+    .explanation-scope { margin-top: 16px; }
     .grid .field-wide {
       grid-column: 1 / -1;
     }
@@ -142,8 +130,8 @@
       margin: 0;
     }
     .help-text {
-      color: #76827a;
-      font-size: 11px;
+      color: #53645a;
+      font-size: 12px;
       margin-top: 4px;
     }
     code {
@@ -154,7 +142,7 @@
       font-size: 11px;
       padding: 1px 4px;
     }
-    .hidden { display: none; }
+    .hidden { display: none !important; }
     .password-wrap {
       align-items: center;
       display: flex;
@@ -221,15 +209,6 @@
       font-weight: 700;
       margin-bottom: 4px;
     }
-    .btn-row {
-      align-items: center;
-      bottom: 0;
-      display: flex;
-      gap: 9px;
-      justify-content: flex-end;
-      margin-top: 18px;
-      position: sticky;
-    }
     .unsaved-badge {
       background: #fff7e6;
       border: 1px solid rgba(183, 121, 31, 0.35);
@@ -237,11 +216,7 @@
       color: #8c5910;
       font-size: 11.5px;
       font-weight: 700;
-      margin-right: auto;
       padding: 5px 10px;
-    }
-    .btn-primary.has-unsaved {
-      box-shadow: 0 0 0 3px rgba(35, 129, 76, 0.26), 0 10px 22px rgba(35, 129, 76, 0.22);
     }
     .btn {
       border: 1px solid rgba(49, 92, 67, 0.18);
@@ -249,7 +224,7 @@
       cursor: pointer;
       font-family: inherit;
       font-size: 14px;
-      font-weight: 850;
+      font-weight: 650;
       padding: 10px 18px;
       transition: background 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
     }
@@ -257,12 +232,11 @@
       transform: translateY(-1px);
     }
     .btn-primary {
-      background: #23814c;
-      border-color: #23814c;
-      box-shadow: 0 10px 22px rgba(35, 129, 76, 0.18);
+      background: #1c744a;
+      border-color: #1c744a;
       color: #fff;
     }
-    .btn-primary:hover { background: #1f7444; }
+    .btn-primary:hover { background: #135c39; }
     .btn-danger {
       background: #fff;
       border-color: rgba(180, 35, 24, 0.35);
@@ -284,63 +258,321 @@
       transition: opacity 0.3s;
     }
     .toast.show { opacity: 1; }
-    @media (max-width: 720px) {
-      body { padding: 18px; }
-      .page-header { display: block; }
-      .grid { grid-template-columns: 1fr; }
-      .btn-row { position: static; }
+    .key-list { margin: 12px 0 8px; }
+    .account-picker { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .account-picker .key-toggle-btn { font-size: 12px; }
+    #vertex-account { overflow-wrap: anywhere; font-size: 13px; color: #41574b; }
+    #vertex-remove-json { color: #9c341f; background: white; }
+    #vertex-json-error { color: #a3331b; }
+    #vertex-json-error:empty { display: none; }
+    .vertex-note { margin: 0 0 6px; }
+    @media (max-width: 570px) {
+      .account-picker { grid-row: 2; grid-column: 1 / -1; flex-wrap: wrap; }
+      #vertex-account { flex: 1 0 120px; }
+    }
+    .key-row, .endpoint, .model-row {
+      align-items: start;
+      display: grid;
+      grid-template-columns: 23% minmax(0, 1fr) 90px;
+      gap: 14px;
+      padding: 5px 0;
+    }
+    .key-row, .endpoint { align-items: center; }
+    .key-row label, .endpoint label, h3 {
+      color: #263e31;
+      font-size: 14px;
+      font-weight: 600;
+      margin: 0;
+    }
+    .key-status {
+      align-items: center;
+      color: #637168;
+      display: flex;
+      font-size: 12px;
+      gap: 7px;
+    }
+    .key-status::before {
+      border-radius: 50%;
+      background: #b9c6bf;
+      content: "";
+      height: 7px;
+      width: 7px;
+    }
+    .key-status[data-state="saved"] { color: #166b40; }
+    .key-status[data-state="saved"]::before { background: #23814c; }
+    .key-status[data-state="changed"], .key-help { color: #89550b; }
+    .key-status[data-state="changed"]::before { background: #c4801b; }
+    details, .test-connection { border-top: 1px solid #e0e9e4; }
+    summary {
+      cursor: pointer;
+      color: #1b6d44;
+      font-size: 13px;
+      font-weight: 600;
+      padding: 10px 0;
+    }
+    details[open] { padding-bottom: 12px; }
+    details .panel-note { margin: 0 0 8px; }
+    .endpoint input { grid-column: 2 / -1; }
+    .model-row {
+      grid-template-columns: 23% minmax(0, 1fr) minmax(0, 1.25fr);
+      padding: 7px 0;
+    }
+    .column-headings {
+      color: #53645a;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 15px 0 0;
+    }
+    h3 { padding-top: 8px; }
+    .key-help { font-size: 12px; overflow-wrap: anywhere; }
+    .key-help:not(:empty) { margin-top: 4px; }
+    .key-help a { color: inherit; }
+    .test-connection {
+      align-items: center;
+      display: flex;
+      gap: 14px;
+      margin-top: 12px;
+      padding-top: 14px;
+    }
+    #test-connection-btn {
+      background: #f5faf7;
+      color: #17643e;
+      flex-shrink: 0;
+      font-size: 13px;
+      padding: 8px 12px;
+    }
+    #connection-status { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+    .sr-only, .model-label {
+      clip-path: inset(50%);
+      height: 1px;
+      overflow: hidden;
+      position: absolute;
+      white-space: nowrap;
+      width: 1px;
+    }
+    @media (max-width: 760px) {
+      .model-label {
+        clip-path: none;
+        height: auto;
+        position: static;
+        white-space: normal;
+        width: auto;
+      }
+      body { padding: 0 12px 16px; }
+      .page-header { flex-wrap: wrap; gap: 8px; padding: 12px 0; }
+      h1 { font-size: 18px; }
+      .panel { padding: 16px; }
+      .grid { grid-template-columns: minmax(0, 1fr); }
+      .column-headings { display: none; }
+      .model-row:not(.column-headings) { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+      h3 { grid-column: 1 / -1; }
+      .test-connection { align-items: start; flex-direction: column; gap: 6px; }
+    }
+    @media (max-width: 570px) {
+      html { scroll-padding-top: 108px; }
+      h1 span { display: none; }
+      .btn { font-size: 13px; padding: 9px 12px; }
+      .unsaved-badge { flex-basis: 100%; text-align: center; order: 1; }
+      .key-row, .endpoint { grid-template-columns: 1fr auto; gap: 4px; }
+      .key-row .password-wrap, .endpoint input { grid-column: 1 / -1; grid-row: 2; }
+      .model-row:not(.column-headings) { grid-template-columns: minmax(0, 1fr); }
+      .model-label { font-weight: 500; }
     }
   </style>
 </head>
 <body>
   <main class="shell">
     <header class="page-header">
-      <div>
-        <div class="eyebrow">PaperLens control room</div>
-        <h1>Settings</h1>
-        <p class="header-copy">Translate and summarize papers and articles on the page you are reading.</p>
-      </div>
+      <h1><img src="icons/icon48.png" width="32" height="32" alt="">PaperLens <span>Settings</span></h1>
+      <span class="unsaved-badge hidden" id="unsaved-indicator" role="status">Unsaved changes</span>
+      <button type="button" class="btn btn-primary" id="save-btn">Save Settings</button>
     </header>
 
-    <section class="panel" aria-label="Quick start">
-      <h2>Start with one API key</h2>
-      <p class="panel-note" id="api-quick-start-help">Choose Google Gemini, enter your own API key, then click Save Settings. A blank Gemini summary key reuses that saved key. No local CLI is needed.</p>
-      <p class="panel-note">Open a paper or article and press Alt+T to translate or Alt+S to summarize. Requests use your provider account and may incur API charges. Only content loaded on the page can be read.</p>
-    </section>
-
-    <section class="panel">
-      <div class="panel-header">
-        <div>
-          <h2>Translation Provider</h2>
-          <p class="panel-note">Used for paragraph translation and sentence alignment.</p>
+    <section class="panel" id="api-providers" aria-labelledby="api-title">
+      <h2 id="api-title">API Providers</h2>
+      <p class="panel-note">Add credentials once per provider. Click <strong>Save Settings</strong> to use them across features.</p>
+      <div class="key-list">
+        <div class="key-row">
+          <label for="api-key-gemini" id="api-key-gemini-label">Google Gemini<span class="sr-only"> API key</span></label>
+          <div class="password-wrap">
+            <input type="password" id="api-key-gemini" autocomplete="off" spellcheck="false" placeholder="Enter API key" aria-describedby="api-key-gemini-status">
+            <button type="button" class="key-toggle-btn" data-toggle-password="api-key-gemini" aria-controls="api-key-gemini" aria-pressed="false" id="api-key-gemini-toggle" aria-labelledby="api-key-gemini-toggle api-key-gemini-label">Show</button>
+          </div>
+          <span class="key-status" id="api-key-gemini-status" role="status"></span>
+        </div>
+        <div class="key-row" id="vertex-credentials">
+          <label for="vertex-json" id="vertex-label">Google Vertex AI</label>
+          <div class="account-picker">
+            <input type="file" id="vertex-json" accept=".json,application/json" hidden>
+            <button type="button" class="key-toggle-btn" id="vertex-choose-json" aria-describedby="vertex-label vertex-account vertex-json-status vertex-json-help">Choose JSON</button>
+            <span id="vertex-account">Service account JSON</span>
+            <button type="button" id="vertex-remove-json" class="key-toggle-btn hidden">Remove</button>
+          </div>
+          <span class="key-status" id="vertex-json-status" role="status"></span>
+        </div>
+        <p class="help-text vertex-note hidden" id="vertex-json-help">Uses the JSON project and the global endpoint. Only import your own restricted service account on a trusted device. This browser profile can sign requests with the saved key.</p>
+        <p id="vertex-json-error" class="help-text vertex-note" role="alert"></p>
+        <details id="vertex-legacy" class="hidden">
+          <summary>Existing Vertex API key</summary>
+          <p class="panel-note">A saved JSON takes priority over all old Vertex keys, including summary keys. Removing the JSON and saving restores those keys.</p>
+          <div class="key-row">
+            <label for="api-key-vertex" id="api-key-vertex-label">Vertex API key</label>
+            <div class="password-wrap">
+              <input type="password" id="api-key-vertex" autocomplete="off" spellcheck="false" aria-describedby="api-key-vertex-status">
+              <button type="button" class="key-toggle-btn" data-toggle-password="api-key-vertex" aria-controls="api-key-vertex" aria-pressed="false" id="api-key-vertex-toggle" aria-labelledby="api-key-vertex-toggle api-key-vertex-label">Show</button>
+            </div>
+            <span class="key-status" id="api-key-vertex-status" role="status"></span>
+          </div>
+        </details>
+        <div class="key-row">
+          <label for="api-key-openai" id="api-key-openai-label">OpenAI<span class="sr-only"> API key</span></label>
+          <div class="password-wrap">
+            <input type="password" id="api-key-openai" autocomplete="off" spellcheck="false" placeholder="Enter API key" aria-describedby="api-key-openai-status">
+            <button type="button" class="key-toggle-btn" data-toggle-password="api-key-openai" aria-controls="api-key-openai" aria-pressed="false" id="api-key-openai-toggle" aria-labelledby="api-key-openai-toggle api-key-openai-label">Show</button>
+          </div>
+          <span class="key-status" id="api-key-openai-status" role="status"></span>
+        </div>
+        <div class="key-row">
+          <label for="api-key-anthropic" id="api-key-anthropic-label">Anthropic<span class="sr-only"> API key</span></label>
+          <div class="password-wrap">
+            <input type="password" id="api-key-anthropic" autocomplete="off" spellcheck="false" placeholder="Enter API key" aria-describedby="api-key-anthropic-status">
+            <button type="button" class="key-toggle-btn" data-toggle-password="api-key-anthropic" aria-controls="api-key-anthropic" aria-pressed="false" id="api-key-anthropic-toggle" aria-labelledby="api-key-anthropic-toggle api-key-anthropic-label">Show</button>
+          </div>
+          <span class="key-status" id="api-key-anthropic-status" role="status"></span>
         </div>
       </div>
-      <div class="grid">
-        <div class="field">
-          <label for="provider">Provider</label>
-          <select id="provider"></select>
-        </div>
-        <div class="field">
-          <label for="api-key">API Key</label>
-          <div class="password-wrap">
-            <input type="password" id="api-key" placeholder="Enter API key">
-            <button type="button" class="key-toggle-btn" data-toggle-password="api-key" aria-pressed="false">Show</button>
-          </div>
-          <div class="help-text" id="translation-key-storage-help">Keys persist only after Save Settings. They are local to this browser profile and are not synced. Storage is separate after extension removal, profile changes, or loading the repository root and dist as separate unpacked extensions.</div>
-        </div>
-        <div class="field" id="model-field">
-          <label for="model">Model</label>
-          <select id="model"></select>
-          <div class="help-text hidden" id="translation-distribution-model-note">Fixed in shared release: Gemini Flash Latest (gemini-flash-latest).</div>
-        </div>
-        <div class="field hidden" id="custom-model-field">
-          <label for="custom-model">Custom Model</label>
-          <input type="text" id="custom-model" placeholder="e.g., llama-3.1-70b-instruct">
-        </div>
-        <div class="field field-wide hidden" id="custom-url-field">
+      <details id="custom-url-field">
+        <summary>Custom API (OpenAI-compatible)</summary>
+        <div class="endpoint">
           <label for="custom-url">Custom API URL</label>
-          <input type="url" id="custom-url" placeholder="https://your-api.com/v1/chat/completions">
+          <input type="url" id="custom-url" placeholder="https://your-api.com/v1/chat/completions" autocomplete="off" spellcheck="false">
         </div>
+        <div class="key-row">
+          <label for="api-key-custom" id="api-key-custom-label">Custom<span class="sr-only"> API key</span></label>
+          <div class="password-wrap">
+            <input type="password" id="api-key-custom" autocomplete="off" spellcheck="false" placeholder="API key, if required" aria-describedby="api-key-custom-status">
+            <button type="button" class="key-toggle-btn" data-toggle-password="api-key-custom" aria-controls="api-key-custom" aria-pressed="false" id="api-key-custom-toggle" aria-labelledby="api-key-custom-toggle api-key-custom-label">Show</button>
+          </div>
+          <span class="key-status" id="api-key-custom-status" role="status"></span>
+        </div>
+      </details>
+      <details id="legacy-summary-keys" class="hidden">
+        <summary>Existing summary keys</summary>
+        <p class="panel-note">Clear a separate key and save to use the provider’s main key. A Vertex service account takes priority over a separate Vertex key.</p>
+        <div class="key-row hidden">
+          <label for="summary-gemini-api-key" id="summary-gemini-api-key-label">Google Gemini<span class="sr-only"> summary API key</span></label>
+          <div class="password-wrap">
+            <input type="password" id="summary-gemini-api-key" autocomplete="off" spellcheck="false" placeholder="Enter API key" aria-describedby="summary-gemini-api-key-status">
+            <button type="button" class="key-toggle-btn" data-toggle-password="summary-gemini-api-key" aria-controls="summary-gemini-api-key" aria-pressed="false" id="summary-gemini-api-key-toggle" aria-labelledby="summary-gemini-api-key-toggle summary-gemini-api-key-label">Show</button>
+          </div>
+          <span class="key-status" id="summary-gemini-api-key-status" role="status"></span>
+        </div>
+        <div class="key-row hidden">
+          <label for="summary-vertex-api-key" id="summary-vertex-api-key-label">Google Vertex AI<span class="sr-only"> summary API key</span></label>
+          <div class="password-wrap">
+            <input type="password" id="summary-vertex-api-key" autocomplete="off" spellcheck="false" placeholder="Enter API key" aria-describedby="summary-vertex-api-key-status">
+            <button type="button" class="key-toggle-btn" data-toggle-password="summary-vertex-api-key" aria-controls="summary-vertex-api-key" aria-pressed="false" id="summary-vertex-api-key-toggle" aria-labelledby="summary-vertex-api-key-toggle summary-vertex-api-key-label">Show</button>
+          </div>
+          <span class="key-status" id="summary-vertex-api-key-status" role="status"></span>
+        </div>
+        <div class="key-row hidden">
+          <label for="summary-openai-api-key" id="summary-openai-api-key-label">OpenAI<span class="sr-only"> summary API key</span></label>
+          <div class="password-wrap">
+            <input type="password" id="summary-openai-api-key" autocomplete="off" spellcheck="false" placeholder="Enter API key" aria-describedby="summary-openai-api-key-status">
+            <button type="button" class="key-toggle-btn" data-toggle-password="summary-openai-api-key" aria-controls="summary-openai-api-key" aria-pressed="false" id="summary-openai-api-key-toggle" aria-labelledby="summary-openai-api-key-toggle summary-openai-api-key-label">Show</button>
+          </div>
+          <span class="key-status" id="summary-openai-api-key-status" role="status"></span>
+        </div>
+        <div class="key-row hidden">
+          <label for="summary-anthropic-api-key" id="summary-anthropic-api-key-label">Anthropic<span class="sr-only"> summary API key</span></label>
+          <div class="password-wrap">
+            <input type="password" id="summary-anthropic-api-key" autocomplete="off" spellcheck="false" placeholder="Enter API key" aria-describedby="summary-anthropic-api-key-status">
+            <button type="button" class="key-toggle-btn" data-toggle-password="summary-anthropic-api-key" aria-controls="summary-anthropic-api-key" aria-pressed="false" id="summary-anthropic-api-key-toggle" aria-labelledby="summary-anthropic-api-key-toggle summary-anthropic-api-key-label">Show</button>
+          </div>
+          <span class="key-status" id="summary-anthropic-api-key-status" role="status"></span>
+        </div>
+      </details>
+      <p class="help-text" id="translation-key-storage-help">Keys are local to this browser profile and are not synced. Removing the extension deletes its keys.</p>
+    </section>
+
+    <section class="panel" id="feature-models" aria-labelledby="models-title">
+      <h2 id="models-title">Providers &amp; Models</h2>
+      <p class="panel-note hidden" id="distribution-model-note">The shared release uses Gemini Flash Latest for all Google Gemini requests.</p>
+      <div class="model-row column-headings" aria-hidden="true">
+        <span>Feature</span><span>Provider</span><span>Model</span>
+      </div>
+      <div class="model-row" id="translation">
+        <h3>Translation</h3>
+        <div>
+          <label class="model-label" for="provider">Translation provider</label>
+          <select id="provider" aria-describedby="translation-key-help"></select>
+          <div class="key-help" id="translation-key-help" role="status"></div>
+        </div>
+        <div id="model-field">
+          <label class="model-label" for="model">Translation model</label>
+          <select id="model"></select>
+        </div>
+        <div class="hidden" id="custom-model-field">
+          <label class="model-label" for="custom-model">Custom translation model</label>
+          <input type="text" id="custom-model" placeholder="Enter a model ID">
+        </div>
+      </div>
+      <div class="model-row" id="paragraph-explanations">
+        <h3>Paragraph Explanations</h3>
+        <div>
+          <label class="model-label" for="explanation-provider">Explanation provider</label>
+          <select id="explanation-provider" aria-describedby="explanation-key-help"></select>
+          <div class="key-help" id="explanation-key-help" role="status"></div>
+        </div>
+        <div id="explanation-model-field">
+          <label class="model-label" for="explanation-model">Explanation model</label>
+          <select id="explanation-model"></select>
+        </div>
+        <div class="hidden" id="explanation-custom-field">
+          <label class="model-label" for="explanation-custom-model">Custom explanation model</label>
+          <input type="text" id="explanation-custom-model" placeholder="Enter a model ID">
+        </div>
+      </div>
+      <div class="model-row" id="summary">
+        <h3>Paper &amp; Article Summary</h3>
+        <div>
+          <label class="model-label" for="summary-provider">Summary provider</label>
+          <select id="summary-provider" aria-describedby="summary-provider-help">
+            <option value="gemini">Google Gemini</option>
+            <option value="vertex">Google Vertex AI</option>
+            <option value="openai">OpenAI</option>
+            <option value="anthropic">Anthropic</option>
+            <option value="claude">Claude CLI</option>
+          </select>
+          <div class="key-help" id="summary-provider-help" role="status"></div>
+        </div>
+        <div>
+          <div id="summary-claude-fields" class="hidden">
+            <label class="model-label" for="summary-claude-model">Claude summary model</label>
+            <input type="text" id="summary-claude-model" list="summary-claude-models" placeholder="opus">
+            <datalist id="summary-claude-models"></datalist>
+          </div>
+          <div id="summary-gemini-fields" class="hidden">
+            <label class="model-label" for="summary-gemini-model">Google Gemini summary model</label>
+            <select id="summary-gemini-model"></select>
+          </div>
+          <div id="summary-vertex-fields" class="hidden">
+            <label class="model-label" for="summary-vertex-model">Google Vertex AI summary model</label>
+            <select id="summary-vertex-model"></select>
+          </div>
+          <div id="summary-openai-fields" class="hidden">
+            <label class="model-label" for="summary-openai-model">OpenAI summary model</label>
+            <select id="summary-openai-model"></select>
+          </div>
+          <div id="summary-anthropic-fields" class="hidden">
+            <label class="model-label" for="summary-anthropic-model">Anthropic summary model</label>
+            <select id="summary-anthropic-model"></select>
+          </div>
+        </div>
+      </div>
+      <div class="test-connection">
+        <button type="button" class="btn" id="test-connection-btn">Test saved API connection</button>
+        <p class="help-text" id="connection-status" role="status">Tests the saved translation provider only. A short test sentence may incur an API charge.</p>
       </div>
     </section>
 
@@ -382,13 +614,32 @@
           <div class="help-text">One term per line: use <code>source =&gt; Korean</code> to fix a translation, or write a bare term to keep it verbatim in English.</div>
         </div>
       </div>
+      <p class="panel-note explanation-scope">Click <strong lang="ko">문단 해설</strong> beside a translation for a Korean explanation. Each request may incur a charge and includes the original paragraph, up to 600 characters of preceding context in the same section, your glossary and additional translation instructions.</p>
+    </section>
+
+    <section class="panel">
+      <div class="panel-header">
+        <div>
+          <h2>Summary Behavior</h2>
+          <p class="panel-note">Uses the loaded source in one request, with a structure adapted to papers or ordinary articles.</p>
+        </div>
+      </div>
+      <div class="checkbox-field">
+        <input type="checkbox" id="summary-auto-generate">
+        <label for="summary-auto-generate">Generate summary before translation</label>
+      </div>
+      <div class="field">
+        <label for="summary-prompt">Summary Prompt</label>
+        <textarea id="summary-prompt" rows="5"
+          placeholder="Tell the summary model what to focus on..."></textarea>
+      </div>
     </section>
 
     <section class="panel">
       <div class="panel-header">
         <div>
           <h2>Reading Appearance</h2>
-          <p class="panel-note">Customize the font family and default text size for inline translations and the summary card.</p>
+          <p class="panel-note">Customize the font family and default text size for inline translations, paragraph explanations and the summary card.</p>
         </div>
       </div>
       <div class="grid">
@@ -413,125 +664,9 @@
         </div>
       </div>
     </section>
-
-    <section class="panel">
-      <div class="panel-header">
-        <div>
-          <h2>Paper &amp; Article Summary</h2>
-          <p class="panel-note">Uses the loaded source in one request, with a structure adapted to papers or ordinary articles.</p>
-        </div>
-      </div>
-      <div class="checkbox-field">
-        <input type="checkbox" id="summary-auto-generate">
-        <label for="summary-auto-generate">Generate summary before translation</label>
-      </div>
-      <div class="grid">
-        <div class="field">
-          <label for="summary-provider">Summary Provider</label>
-          <select id="summary-provider">
-            <option value="gemini">Google Gemini API</option>
-            <option value="vertex">Google Vertex AI API</option>
-            <option value="openai">OpenAI API</option>
-            <option value="anthropic">Anthropic API</option>
-            <option value="codex">Codex CLI (advanced local setup)</option>
-            <option value="claude">Claude CLI (advanced local setup)</option>
-          </select>
-          <div class="help-text" id="summary-provider-help">Gemini, Vertex, OpenAI and Anthropic work directly with your API keys. Optional Codex and Claude require a separately installed Native Messaging host and a logged-in CLI.</div>
-        </div>
-      </div>
-      <div id="summary-codex-fields" class="grid">
-        <div class="field">
-          <label for="summary-codex-model">Codex Model</label>
-          <input type="text" id="summary-codex-model" list="summary-codex-models" placeholder="gpt-6.2-sol">
-          <datalist id="summary-codex-models"></datalist>
-          <div class="help-text">Default: gpt-6.2-sol. Choose a suggestion or enter a custom model ID. Passed as <code>codex exec -m</code>.</div>
-        </div>
-      </div>
-      <div id="summary-claude-fields" class="grid hidden">
-        <div class="field">
-          <label for="summary-claude-model">Claude Model</label>
-          <input type="text" id="summary-claude-model" list="summary-claude-models" placeholder="opus">
-          <datalist id="summary-claude-models"></datalist>
-          <div class="help-text">Default: opus. Use an updated Claude CLI. Rolling aliases follow your CLI and provider; enter a full model ID to pin a version. Custom IDs remain supported.</div>
-        </div>
-      </div>
-      <div id="summary-gemini-fields" class="grid hidden">
-        <div class="field">
-          <label for="summary-gemini-api-key">Gemini Summary API Key</label>
-          <div class="password-wrap">
-            <input type="password" id="summary-gemini-api-key" placeholder="Leave blank to reuse the translation Gemini key">
-            <button type="button" class="key-toggle-btn" data-toggle-password="summary-gemini-api-key" aria-pressed="false">Show</button>
-          </div>
-          <div class="help-text" id="summary-gemini-key-fallback-help">A blank key reuses the saved translation Gemini key.</div>
-        </div>
-        <div class="field">
-          <label for="summary-gemini-model">Gemini Summary Model</label>
-          <select id="summary-gemini-model"></select>
-          <div class="help-text" id="summary-gemini-model-fallback-help">Reuse the saved translation Gemini model or select a separate summary model.</div>
-          <div class="help-text hidden" id="summary-distribution-model-note">Fixed in shared release: Gemini Flash Latest (gemini-flash-latest).</div>
-        </div>
-      </div>
-      <div id="summary-vertex-fields" class="grid hidden">
-        <div class="field">
-          <label for="summary-vertex-api-key">Vertex Summary API Key</label>
-          <div class="password-wrap">
-            <input type="password" id="summary-vertex-api-key" placeholder="Leave blank to reuse the translation Vertex key">
-            <button type="button" class="key-toggle-btn" data-toggle-password="summary-vertex-api-key" aria-pressed="false">Show</button>
-          </div>
-          <div class="help-text" id="summary-vertex-key-fallback-help">A blank key reuses the saved translation Vertex key.</div>
-        </div>
-        <div class="field">
-          <label for="summary-vertex-model">Vertex Summary Model</label>
-          <select id="summary-vertex-model"></select>
-          <div class="help-text">Reuse the saved translation Vertex model or select a separate summary model.</div>
-        </div>
-      </div>
-      <div id="summary-openai-fields" class="grid hidden">
-        <div class="field">
-          <label for="summary-openai-api-key">OpenAI Summary API Key</label>
-          <div class="password-wrap">
-            <input type="password" id="summary-openai-api-key" placeholder="Leave blank to reuse the translation OpenAI key">
-            <button type="button" class="key-toggle-btn" data-toggle-password="summary-openai-api-key" aria-pressed="false">Show</button>
-          </div>
-          <div class="help-text" id="summary-openai-key-fallback-help">A blank key reuses the saved translation OpenAI key.</div>
-        </div>
-        <div class="field">
-          <label for="summary-openai-model">OpenAI Summary Model</label>
-          <select id="summary-openai-model"></select>
-          <div class="help-text">Reuse the saved translation OpenAI model or select a separate summary model.</div>
-        </div>
-      </div>
-      <div id="summary-anthropic-fields" class="grid hidden">
-        <div class="field">
-          <label for="summary-anthropic-api-key">Anthropic Summary API Key</label>
-          <div class="password-wrap">
-            <input type="password" id="summary-anthropic-api-key" placeholder="Leave blank to reuse the translation Anthropic key">
-            <button type="button" class="key-toggle-btn" data-toggle-password="summary-anthropic-api-key" aria-pressed="false">Show</button>
-          </div>
-          <div class="help-text" id="summary-anthropic-key-fallback-help">A blank key reuses the saved translation Anthropic key.</div>
-        </div>
-        <div class="field">
-          <label for="summary-anthropic-model">Anthropic Summary Model</label>
-          <select id="summary-anthropic-model"></select>
-          <div class="help-text">Reuse the saved translation Anthropic model or select a separate summary model.</div>
-        </div>
-      </div>
-      <div class="field">
-        <label for="summary-prompt">Summary Prompt</label>
-        <textarea id="summary-prompt" rows="5"
-          placeholder="Tell the summary model what to focus on..."></textarea>
-      </div>
-    </section>
-
-    <div class="btn-row">
-      <span class="unsaved-badge hidden" id="unsaved-indicator" role="status">Unsaved changes</span>
-      <button class="btn" id="test-connection-btn">Test saved API connection</button>
-      <button class="btn btn-primary" id="save-btn">Save Settings</button>
-    </div>
-    <p class="help-text" id="connection-status" role="status">Save first. The connection test sends a short test sentence to your translation provider and may incur a small API charge.</p>
   </main>
 
-  <div class="toast" id="toast"></div>
+  <div class="toast" id="toast" role="status"></div>
   <script src="options.js"></script>
 </body>
 </html>

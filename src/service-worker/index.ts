@@ -1,11 +1,14 @@
 import { readSettings, writeSettings } from "../shared/storage";
+import { loadVertexAccount, removeVertexAccount } from "../shared/vertex-account";
+import { createVertexAuth } from "./vertex-auth";
 import { getCached, putCached, clearCache } from "../shared/cache";
 import { buildSystemPrompt, buildUserPrompt } from "../shared/prompts";
+import { buildExplanationPrompt, EXPLANATION_SYSTEM_PROMPT, explanationProvider } from "../shared/explanation";
 import {
   buildSummaryPrompt,
   SUMMARY_SYSTEM_PROMPT,
 } from "../shared/summary-prompts";
-import {validStreamRequest, readingSettings, runtimeRequestError, isExtensionPageSender, translationConfigurationKey, assertTranslationConfiguration} from "../shared/runtime-policy";
+import {validStreamRequest, readingSettings, runtimeRequestError, isExtensionPageSender, translationConfigurationKey, assertTranslationConfiguration, explanationConfiguration} from "../shared/runtime-policy";
 import { dispatchSummaryProviderOnce } from "../summary/flow";
 import { PROVIDERS } from "../shared/providers";
 import {
@@ -29,10 +32,11 @@ void chrome.storage.local.setAccessLevel?.({accessLevel: "TRUSTED_CONTEXTS"}).ca
   console.error("PaperLens could not restrict local storage access.");
 });
 
-async function notifyTypography({fontFamily, customFontFamily, fontScale}: ExtensionSettings): Promise<void> {
-  const tabs = await chrome.tabs.query({});
+async function notifyReadingSettings(settings: ExtensionSettings): Promise<void> {
+  const {fontFamily, customFontFamily, fontScale} = settings;
+  const [tabs, explanationConfig] = await Promise.all([chrome.tabs.query({}), explanationConfiguration(settings)]);
   await Promise.allSettled(tabs.filter(tab => tab.id != null).map(tab =>
-    sendTabMessage(tab.id!, {type: "paperlens/typography", fontFamily, customFontFamily, fontScale})));
+    sendTabMessage(tab.id!, {type: "paperlens/typography", fontFamily, customFontFamily, fontScale, explanationConfig})));
 }
 
 function toErrorMessage(err: unknown): string {
@@ -164,22 +168,46 @@ async function summarizeActiveTab(): Promise<void> {
 // Provider API calls (non-streaming) - now accept systemPrompt + userPrompt
 // ---------------------------------------------------------------------------
 
+const vertexAuth = createVertexAuth();
+
+function vertexRequestError(status: number): Error {
+  const detail = status === 401 ? "Authentication expired. Retry the request."
+    : status === 403 ? "Check the Vertex AI API and the service account's permissions."
+    : status === 404 ? "Check model availability in the global location."
+    : status === 429 ? "Quota or rate limit reached."
+    : "Check the project, model and account settings.";
+  return new Error(`Google Vertex AI ${status}: ${detail}`);
+}
+
 async function fetchPreparedProviderResponse(
   options: ProviderCallOptions,
   settings: ExtensionSettings,
   signal?: AbortSignal,
 ): Promise<Response> {
-  const prepared = prepareProviderRequest(options);
+  // A saved service account takes precedence for every Vertex operation,
+  // including old summary overrides. Never retry a failed exchange with a key.
+  const account = options.provider === "vertex" ? settings.providerSettings.vertex.vertexAccount : undefined;
+  const auth = account ? await vertexAuth.authorize(account) : undefined;
+  signal?.throwIfAborted();
+  const prepared = prepareProviderRequest(options, auth);
   let response: Response;
   try {
-    response = await fetch(prepared.url, { ...prepared.init, signal });
+    response = await fetch(prepared.url, {
+      ...prepared.init, signal,
+      ...(auth ? {redirect: "error", credentials: "omit"} : {}),
+    });
   } catch (error) {
+    if (auth) throw new Error("Vertex AI request failed. Check the network connection.");
     throw new Error(
       `${PROVIDERS[options.provider].name}: ${sanitizeErrorBody(toErrorMessage(error), settings)}`,
     );
   }
 
   if (!response.ok) {
+    if (auth) {
+      if (response.status === 401) vertexAuth.clear();
+      throw vertexRequestError(response.status);
+    }
     const body = await response.text();
     throw new Error(
       `${PROVIDERS[options.provider].name} ${response.status}: ${sanitizeErrorBody(body, settings)}`,
@@ -197,6 +225,9 @@ async function fetchProviderPayload(
   try {
     return parseProviderResponse(options.provider, await response.json());
   } catch (error) {
+    if (options.provider === "vertex" && settings.providerSettings.vertex.vertexAccount) {
+      throw new Error("Vertex AI returned an invalid or incomplete response.");
+    }
     throw new Error(
       `${PROVIDERS[options.provider].name}: ${sanitizeErrorBody(toErrorMessage(error), settings)}`,
     );
@@ -242,10 +273,9 @@ async function dispatchTranslation(
 const NATIVE_SUMMARY_HOST = "com.paperlens.summary_host";
 
 interface NativeSummaryRequest {
-  provider: "codex" | "claude";
+  provider: "claude";
   prompt: string;
   systemPrompt: string;
-  codexModel?: string;
   claudeModel?: string;
 }
 
@@ -269,7 +299,7 @@ function sendNativeSummaryMessage(request: NativeSummaryRequest): Promise<Native
 }
 
 async function callNativeSummary(
-  provider: "codex" | "claude",
+  provider: "claude",
   prompt: string,
   settings: ExtensionSettings,
 ): Promise<SummaryResult> {
@@ -277,7 +307,6 @@ async function callNativeSummary(
     provider,
     prompt,
     systemPrompt: SUMMARY_SYSTEM_PROMPT,
-    codexModel: settings.summary.codexModel,
     claudeModel: settings.summary.claudeModel,
   });
 
@@ -372,6 +401,9 @@ async function fetchProviderStream(
     }
     return decoder.finish();
   } catch (error) {
+    if (options.provider === "vertex" && settings.providerSettings.vertex.vertexAccount) {
+      throw new Error("Vertex AI returned an invalid or incomplete stream.");
+    }
     throw new Error(
       `${PROVIDERS[options.provider].name}: ${sanitizeErrorBody(toErrorMessage(error), settings)}`,
     );
@@ -403,6 +435,35 @@ async function dispatchStream(
 // Message router (non-streaming)
 // ---------------------------------------------------------------------------
 
+// Serialize settings commits so that an old options tab cannot replace or
+// delete a newer signing key. Only release the old key after a successful save.
+let settingsQueue = Promise.resolve();
+
+function saveSettings(message: Extract<RuntimeRequest, {type: "settings/update"}>) {
+  const commit = settingsQueue.then(async () => {
+    const previous = (await readSettings()).providerSettings.vertex.vertexAccount;
+    const next = message.settings.providerSettings.vertex.vertexAccount;
+    if (previous?.id !== message.previousVertexAccountId) {
+      throw new Error("Vertex account changed in another window. Reload Settings.");
+    }
+    if (next && (next.id !== previous?.id || next.projectId !== previous?.projectId)) {
+      await loadVertexAccount(next);
+    }
+    const saved = await writeSettings(message.settings);
+    if (previous?.id !== next?.id) {
+      vertexAuth.clear();
+      if (previous) {
+        await removeVertexAccount(previous.id).catch(() => {
+          console.warn("Could not remove the previous local Vertex key.");
+        });
+      }
+    }
+    return saved;
+  });
+  settingsQueue = commit.then(() => undefined, () => undefined);
+  return commit;
+}
+
 chrome.runtime.onMessage.addListener((message: RuntimeRequest, sender, sendResponse) => {
   const requestError = runtimeRequestError(message, sender, chrome.runtime.id);
   if (requestError) {
@@ -415,18 +476,21 @@ chrome.runtime.onMessage.addListener((message: RuntimeRequest, sender, sendRespo
         case "settings/get": {
           const settings = await readSettings();
           const publicSettings = readingSettings(settings);
-          publicSettings.translationConfigKey = await translationConfigurationKey(settings);
+          [publicSettings.translationConfigKey, publicSettings.explanationConfig] = await Promise.all([
+            translationConfigurationKey(settings), explanationConfiguration(settings),
+          ]);
+          const selected = settings.providerSettings[settings.currentProvider];
           const trusted = isExtensionPageSender(sender, chrome.runtime.id);
           const options = trusted && new URL(sender.url!).pathname === "/options.html";
           sendResponse({
             ok: true, settings: options ? settings : publicSettings,
-            ...(trusted && !options ? {hasKey: !!settings.providerSettings[settings.currentProvider].apiKey?.trim()} : {}),
+            ...(trusted && !options ? {hasKey: !!(selected.vertexAccount || selected.apiKey?.trim())} : {}),
           } satisfies RuntimeResponse);
           return;
         }
         case "settings/update": {
-          const settings = await writeSettings(message.settings);
-          void notifyTypography(settings).catch(() => undefined);
+          const settings = await saveSettings(message);
+          void notifyReadingSettings(settings).catch(() => undefined);
           sendResponse({ ok: true, settings } as RuntimeResponse);
           return;
         }
@@ -549,23 +613,39 @@ chrome.runtime.onConnect.addListener((port) => {
       port.postMessage({type: "stream-error", error: "Invalid PaperLens stream request."} satisfies StreamMessage);
       return;
     }
-    if (msg.type === "stream/translate") {
-      // Legacy single-paragraph streaming
+    if (msg.type === "stream/translate" || msg.type === "stream/explain") {
       void (async () => {
         const controller = new AbortController();
         const abortOnDisconnect = () => controller.abort();
         port.onDisconnect.addListener(abortOnDisconnect);
         try {
           const settings = await readSettings();
-          const sysPrompt = buildSystemPrompt(settings.customPrompt, settings.glossary);
-          const usrPrompt = buildUserPrompt([msg.text]);
-          const { fullText, usage } = await dispatchStream(sysPrompt, usrPrompt, settings, (delta) => {
+          const onChunk = (delta: string) => {
             try {
               port.postMessage({ type: "stream-chunk", delta } satisfies StreamMessage);
             } catch {
-              // Port disconnected
+              controller.abort();
             }
-          }, controller.signal);
+          };
+          if (msg.type === "stream/explain") {
+            if (msg.configurationKey !== (await explanationConfiguration(settings)).key) {
+              throw new Error("Explanation settings changed. Reload this page.");
+            }
+            if (controller.signal.aborted) return;
+            const { text, usage } = await fetchProviderStream({
+              ...explanationProvider(settings),
+              systemPrompt: EXPLANATION_SYSTEM_PROMPT,
+              userPrompt: buildExplanationPrompt(msg, settings),
+              outputMode: "text",
+              stream: true,
+            }, settings, onChunk, controller.signal);
+            if (!text.trim()) throw new Error("Empty explanation.");
+            port.postMessage({type: "stream-explanation-done", fullText: text.trim(), usage} satisfies StreamMessage);
+            return;
+          }
+          const sysPrompt = buildSystemPrompt(settings.customPrompt, settings.glossary);
+          const usrPrompt = buildUserPrompt([msg.text]);
+          const { fullText, usage } = await dispatchStream(sysPrompt, usrPrompt, settings, onChunk, controller.signal);
 
           const parsed = parseTranslationJson(fullText);
           try {

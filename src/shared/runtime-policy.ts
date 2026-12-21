@@ -1,8 +1,9 @@
-import type {ExtensionSettings} from "./types";
+import type {ExplanationConfig, ExtensionSettings} from "./types";
 import {z} from "zod";
 import {settingsSchema} from "./schema";
 import {hashText} from "./cache";
 import {PROVIDERS} from "./providers";
+import {CONTEXT_LIMIT, explanationProvider} from "./explanation";
 
 export async function translationConfigurationKey(settings: ExtensionSettings): Promise<string> {
   const provider = settings.currentProvider;
@@ -15,6 +16,16 @@ export async function translationConfigurationKey(settings: ExtensionSettings): 
     customPrompt: settings.customPrompt,
     ...(glossary ? { glossary } : {}),
   }));
+}
+
+export async function explanationConfiguration(settings: ExtensionSettings): Promise<ExplanationConfig> {
+  const {provider, setting: {model, customUrl}} = explanationProvider(settings);
+  const key = await hashText(JSON.stringify({
+    task: "explain", provider, model, customUrl, customPrompt: settings.customPrompt, glossary: settings.glossary?.trim() || undefined,
+  }));
+  const definition = PROVIDERS[provider];
+  const label = definition.models.find(choice => choice.id === model)?.label ?? definition.name;
+  return {key, label: provider === "vertex" ? "Vertex AI · " + label : label};
 }
 
 export async function assertTranslationConfiguration(settings: ExtensionSettings, key?: string): Promise<void> {
@@ -30,6 +41,12 @@ const streamLimit = 4 * 1024 * 1024;
 const streamText = z.string().min(1).max(streamLimit);
 const streamId = z.string().min(1).max(256);
 const streamSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("stream/explain"),
+    text: streamText.trim().min(1),
+    previous: z.string().max(CONTEXT_LIMIT).optional(),
+    configurationKey: cacheHash,
+  }),
   z.object({type: z.literal("stream/translate"), text: streamText, paragraphId: streamId}),
   z.object({
     type: z.literal("stream/translate-section"),
@@ -42,7 +59,7 @@ const streamSchema = z.discriminatedUnion("type", [
 export function validStreamRequest(message: unknown): boolean {
   const result = streamSchema.safeParse(message);
   if (!result.success) return false;
-  if (result.data.type === "stream/translate") return true;
+  if (result.data.type !== "stream/translate-section") return true;
   const {paragraphIds, paragraphTexts} = result.data;
   return paragraphIds.length === paragraphTexts.length && new Set(paragraphIds).size === paragraphIds.length &&
     paragraphTexts.reduce((sum, text) => sum + text.length, 0) <= streamLimit;
@@ -50,7 +67,7 @@ export function validStreamRequest(message: unknown): boolean {
 
 const requestSchema = z.discriminatedUnion("type", [
   z.object({type: z.literal("settings/get")}),
-  z.object({type: z.literal("settings/update"), settings: settingsSchema}),
+  z.object({type: z.literal("settings/update"), settings: settingsSchema, previousVertexAccountId: z.uuid().optional()}),
   z.object({type: z.literal("translate/paragraph"), text: sourceText, paragraphId: z.string().max(256)}),
   z.object({type: z.literal("summary/generate"), title: z.string().max(10000).optional(), articleText: sourceText, kind: z.enum(["paper", "article"]).optional(), sourceScope: z.enum(["loaded-page", "abstract-only"]).optional()}),
   z.object({type: z.literal("cache/get"), hash: cacheHash}),
@@ -69,7 +86,8 @@ export function readingSettings(settings: ExtensionSettings): ExtensionSettings 
     providerSettings[key] = {model: providerSettings[key].model};
   }
   const {geminiApiKey, vertexApiKey, openaiApiKey, anthropicApiKey, ...summary} = settings.summary;
-  return {...settings, providerSettings, summary};
+  const {explanation, ...visible} = settings;
+  return {...visible, providerSettings, summary};
 }
 
 interface RuntimeSender {

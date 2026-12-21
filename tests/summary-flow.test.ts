@@ -26,12 +26,12 @@ test("one summary action performs exactly one runtime call and one selected prov
       }
       assert.equal(request.articleText, adversarialText);
       const summary = await dispatchSummaryProviderOnce(
-        "codex",
+        "claude",
         request.articleText,
         {
           native: async (provider, prompt) => {
             nativeCalls += 1;
-            assert.equal(provider, "codex");
+            assert.equal(provider, "claude");
             assert.equal(prompt, adversarialText);
             return { summary: "single result" };
           },

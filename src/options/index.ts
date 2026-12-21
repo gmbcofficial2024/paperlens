@@ -21,7 +21,7 @@ connectionButton.addEventListener("click", async () => {
       paragraphId: "paperlens-connection-test",
     });
     connectionStatus.textContent = response.ok
-      ? "Connection successful. You can now use Alt+T and Alt+S on an article."
+      ? "The saved translation provider responded successfully."
       : response.error;
   } catch (error) {
     connectionStatus.textContent = error instanceof Error ? error.message : String(error);
